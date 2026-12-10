@@ -1,0 +1,419 @@
+using System.Collections;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using ItemMarkers;
+using Meitou.Data;
+using Meitou.Data.Fcs;
+using Meitou.Data.Gameplay;
+using Meitou.Data.Ui;
+using Meitou.Game.Host;
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Player;
+using Meitou.Simulation.Population;
+using Meitou.Simulation.Trading;
+
+/// <summary>
+/// The settings page, the rules and the cell hook against the real game: its settings group, its item details, its own AddItemCell with the real
+/// patch on it, and NUE's lookup and calls. The interface is a real one that never started (no window, no world).
+/// </summary>
+static class HookChecks
+{
+    const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+    static int checks;
+
+    static void Check(bool condition, string message)
+    {
+        checks++;
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    static ItemMarkerSettings settings = new();
+    static readonly List<string> errors = [];
+    static object ui = null!, cells = null!;
+    static Type tipType = null!;
+
+    public static int Run()
+    {
+        var missing = GameAccess.Missing();
+        Check(missing.Count == 0, $"not found in this game: {string.Join(", ", missing)}");
+        Check(GameAccess.AddInventoryContent is not null, "ScreenRouter.AddInventoryContent not found");
+        NueLookup();
+        Order();
+        Start();
+        var harmony = new Harmony("itemmarkers.check");
+        try
+        {
+            Check(ItemCellHook.Install(harmony, Overlay(), errors.Add, _ => { }), "both patches applied");
+            var patched = harmony.GetPatchedMethods().Select(m => m.Name).Order().ToList();
+            Check(patched.SequenceEqual(["AddInventoryContent", "AddItemCell"]), $"patched: {string.Join(", ", patched)}");
+            ItemCellHook.WarmUp();
+            RealCells();
+            Rules();
+            Nue();
+            Settings();
+            AfterAnError();
+        }
+        finally { harmony.UnpatchAll("itemmarkers.check"); }
+        Check(errors.Count == 1, $"one line for the error made on purpose, the hook reported: {string.Join(" | ", errors)}");
+        return checks;
+    }
+
+    // ------------------------------------------------------------------ set-up
+
+    static ItemMarkerOverlay Overlay()
+    {
+        var db = new GameDatabase();
+        var file = new FcsFile();
+        void Add(FcsRecordType type, string id) => file.Records.Add(new FcsRecord { RecordType = type, StringId = id, Name = id });
+        Add(FcsRecordType.Weapon, "blade");
+        Add(FcsRecordType.Faction, "faction");
+        Add(FcsRecordType.Item, "blueprint-look");
+        Add(FcsRecordType.Research, "research");
+        Add(FcsRecordType.Item, "maker");
+        foreach (string map in (string[])["map-one", "map-both", "map-lost"])
+        {
+            var record = new FcsRecord { RecordType = FcsRecordType.MapItem, StringId = map, Name = map };
+            string[] towns = map == "map-one" ? ["town-0"] : map == "map-both" ? ["town-0", "town-1"] : ["town-0", "no-such-town"];
+            record.References["towns"] = [.. towns.Select(t => new FcsReference(t, 0, 0, 0))];
+            file.Records.Add(record);
+        }
+        db.Apply(file, "synthetic.mod");
+        return new(db, new PopulationData { Db = db, Sites = [Site(0), Site(1)], Factions = [] }, settings, errors.Add, atlasReady: true);
+    }
+
+    static TownSite Site(int index)
+    {
+        var town = (TownData)RuntimeHelpers.GetUninitializedObject(typeof(TownData));
+        typeof(TownData).GetProperty("Id")!.SetValue(town, "town-" + index);
+        typeof(TownData).GetProperty("Type")!.SetValue(town, TownType.Town);
+        return new(index, town, default, default);
+    }
+
+    static void Start()
+    {
+        var game = typeof(WorldSession).Assembly;
+        var interfaceType = game.GetType("Meitou.Game.PlayerInterface", true)!;
+        tipType = game.GetType("Meitou.Game.Ui.TooltipRuntime", true)!.GetNestedType("ItemTip", Any)!;
+        ui = RuntimeHelpers.GetUninitializedObject(interfaceType);
+        interfaceType.GetField("Height", Any)!.SetValue(ui, 1080);
+        var scale = interfaceType.GetField("_interfaceScale", Any);
+        scale?.SetValue(ui, 1f);
+        Check(MathF.Abs(GameAccess.UiScale(ui) - 1) < 1e-4f, $"UI scale at 1080 lines reads {GameAccess.UiScale(ui)}");
+        interfaceType.GetField("Height", Any)!.SetValue(ui, 720);
+        Check(MathF.Abs(GameAccess.UiScale(ui) - 2f / 3) < 1e-4f, "UI scale at 720 lines is 2/3");
+        interfaceType.GetField("Height", Any)!.SetValue(ui, 1080);
+
+        var snapshot = RuntimeHelpers.GetUninitializedObject(typeof(WorldSnapshot));
+        var empty = typeof(Meitou.Simulation.Production.ResearchSnapshot).GetField("Empty", Any)?.GetValue(null)
+            ?? typeof(Meitou.Simulation.Production.ResearchSnapshot).GetProperty("Empty", Any)!.GetValue(null)!;
+        typeof(WorldSnapshot).GetProperty("Research", Any)!.SetValue(snapshot, empty);
+        typeof(WorldSnapshot).GetProperty("Towns", Any)!.SetValue(snapshot, Array.Empty<Meitou.Simulation.Player.TownKnowledge>());
+        var session = RuntimeHelpers.GetUninitializedObject(typeof(WorldSession));
+        GC.SuppressFinalize(session);
+        typeof(WorldSession).GetField("_held", Any)!.SetValue(session, true);
+        typeof(WorldSession).GetField("_heldCurrent", Any)!.SetValue(session, snapshot);
+        interfaceType.GetFields(Any).First(f => f.FieldType == typeof(WorldSession)).SetValue(ui, session);
+
+        var host = interfaceType.GetField("_uiHost", Any)!;
+        host.SetValue(ui, Activator.CreateInstance(host.FieldType, true));
+        cells = Activator.CreateInstance(game.GetType("Meitou.Game.Ui.ItemCells", true)!, Any, null, [ui], null)!;
+        Check(ReferenceEquals(GameAccess.InterfaceOf(cells), ui), "the cells lead back to their interface");
+        Check(ReferenceEquals(GameAccess.Session(ui), session), "the interface leads to its session");
+    }
+
+    static InventoryItemView View(int level = 90, string record = "blade") => new(0, record, record, "main", 0, 0, 7, 1, 1, 1, 0) { Level = level };
+
+    static object TipOf(InventoryItemView view, TradeItemView? trade = null) =>
+        tipType.GetMethods(Any).Single(m => m.Name == "Of" && m.GetParameters().Length == 3).Invoke(null, [view, trade, null])!;
+
+    static TradeItemView Stock(bool buyback)
+    {
+        var view = (TradeItemView)RuntimeHelpers.GetUninitializedObject(typeof(TradeItemView));
+        foreach (var p in typeof(TradeItemView).GetProperties(Any))
+            if (p.PropertyType == typeof(string) && p.CanWrite) p.SetValue(view, "");
+        typeof(TradeItemView).GetProperty("Record")!.SetValue(view, "blade");
+        typeof(TradeItemView).GetProperty("Level")!.SetValue(view, 90);
+        typeof(TradeItemView).GetProperty("StolenFrom")!.SetValue(view, -1);
+        typeof(TradeItemView).GetProperty("Buyback")!.SetValue(view, buyback);
+        return view;
+    }
+
+    static object TipOf(TradeItemView stock) => tipType.GetMethods(Any).Single(m => m.Name == "Of" && m.GetParameters().Length == 1).Invoke(null, [stock])!;
+
+    static readonly UiRect Area = new(100, 100, 175, 25);
+
+    /// <summary>Draws a cell with the game's own (patched) AddItemCell; a null tip gives the name-only one.</summary>
+    static List<UiControl> Cell(string name, object? tip, List<UiControl>? into = null, float? charge = null)
+    {
+        var controls = into ?? [];
+        var arguments = GameAccess.AddItemCell!.GetParameters().Select(p => p.Name switch
+        {
+            "controls" => controls, "name" => name, "area" => Area, "record" => "blade", "material" => "", "itemName" => "Blade", "quantity" => 1, "tip" => tip,
+            "property" => "Test", "index" => 0, "clip" => (object?)null, "charge" => charge, _ => p.DefaultValue,
+        }).ToArray();
+        GameAccess.AddItemCell.Invoke(cells, arguments);
+        return controls;
+    }
+
+    static List<string> Marks(IEnumerable<UiControl> controls, string cell) =>
+        [.. controls.Where(c => c.Name.StartsWith($"ItemMarkers:item-markers:{cell}:", StringComparison.Ordinal)).Select(c => c.Name[(c.Name.LastIndexOf(':') + 1)..])];
+
+    // ------------------------------------------------------------------ cells
+
+    static void RealCells()
+    {
+        string[] all = ["under-ramp", "under-corners", "grade-outline", "grade-gems", "grade-pips"];
+        foreach (string name in (string[])["inventory-item-3.1-7", "trade-item-2", "machine-item-4", "machine-in1", "machine-in2", "machine-out"])
+        {
+            var drawn = Cell(name, TipOf(View()));
+            Check(Marks(drawn, name).SequenceEqual(all), $"{name} is marked: {string.Join(", ", Marks(drawn, name))} {string.Join(" | ", errors)}");
+            // No icon is loaded here: every mark sits between the cell's background and its text.
+            Check(drawn[0].Name == name + "-background" && drawn[^1].Name == name && drawn.Count == 2 + all.Length, $"{name}: background, marks, text");
+            Check(drawn.Where(c => c.Name.StartsWith("ItemMarkers:", StringComparison.Ordinal)).All(c => c.Pickable == false), "marks never take the mouse");
+            Check(Marks(Cell(name, null), name).Count == 0, $"{name} with only its name known is not marked");
+        }
+        foreach (string name in (string[])["held-item", "debug-stock-0", "debug-drag-item"])
+            Check(Marks(Cell(name, TipOf(View())), name).Count == 0, $"{name} is never marked");
+
+        // Two storage windows draw the same cell names: each shows its own item.
+        var both = new List<UiControl>();
+        Cell("machine-item-0", TipOf(View(60)), both);
+        int second = both.Count;
+        Cell("machine-item-0", TipOf(View(90) with { StolenFrom = 3 }), both);
+        string Outline(IEnumerable<UiControl> part) => part.Single(c => c.Name.EndsWith(":grade-outline", StringComparison.Ordinal)).Properties["ImageRect"];
+        string Sprite(int grade) => Atlas.Outline[1][grade] is var s ? $"{s.X} {s.Y} {s.Width} {s.Height}" : "";
+        Check(Outline(both.Take(second)) == Sprite(3) && Outline(both.Skip(second)) == Sprite(5), "two storage windows keep their own grades");
+        Check(!both.Take(second).Any(c => c.Name.EndsWith("status-!", StringComparison.Ordinal)) && both.Skip(second).Any(c => c.Name.EndsWith("status-!", StringComparison.Ordinal)), "and their own badges");
+        Check(both[second].Name == "machine-item-0-background" && both[^1].Name == "machine-item-0", "the second window's marks stay in its own cell");
+
+        Check(Marks(Cell("trade-item-1", TipOf(Stock(true))), "trade-item-1").Contains("status-B"), "stock that reverses a sale gets B");
+        Check(!Marks(Cell("trade-item-1", TipOf(Stock(false))), "trade-item-1").Any(m => m is "status-B" or "status-S"), "ordinary stock gets neither");
+        Check(Marks(Cell("inventory-item-3.1-0", TipOf(View(), Stock(true))), "inventory-item-3.1-0").Contains("status-S"), "your item that reverses a purchase gets S");
+        Check(Marks(Cell("machine-item-1", TipOf(View() with { Uniform = "faction" })), "machine-item-1").Contains("status-U"), "a uniform in storage gets U");
+        Check(!Marks(Cell("machine-item-1", TipOf(View() with { Uniform = "maker" })), "machine-item-1").Contains("status-U"), "a uniform that names no faction gets nothing");
+
+        float Bottom(List<UiControl> c) => c.Single(x => x.Name.EndsWith(":grade-pips", StringComparison.Ordinal)).Bounds is var b ? b.Y + b.Height : 0;
+        Check(Bottom(Cell("machine-item-2", TipOf(View()), charge: 0.5f)) < Bottom(Cell("machine-item-2", TipOf(View()))), "the charge line reaches the hook");
+
+        // With an icon: background, under, icon, over, text.
+        var withIcon = new List<UiControl> { Plain("x"), Plain("c-background"), Plain("c-icon"), Plain("c-charge"), Plain("c") };
+        var marks = new CellMarks();
+        marks.Under.AddRange([Plain("under-a"), Plain("under-b")]);
+        marks.Over.AddRange([Plain("o1"), Plain("o2")]);
+        ItemCellHook.Insert(withIcon, "c", null, marks);
+        const string P = "ItemMarkers:item-markers:c:";
+        Check(withIcon.Select(c => c.Name).SequenceEqual(["x", "c-background", P + "under-a", P + "under-b", "c-icon", P + "o1", P + "o2", "c-charge", "c"]), "under the icon, then over it, below the charge line and text");
+
+    }
+
+    /// <summary>The rules, through the overlay itself.</summary>
+    static void Rules()
+    {
+        Check(errors.Count == 0, $"no error so far: {string.Join(" | ", errors)}");
+        var overlay = Overlay();
+        TownKnowledge[] towns = [];
+        List<string> Decorated(CellItem item, params string[] known)
+        {
+            var m = new CellMarks();
+            overlay.Decorate(new("machine-item-0", Area, null, 1, item, false, new HashSet<string>(known), towns), m);
+            return [.. m.Under.Concat(m.Over).Select(c => c.Name)];
+        }
+        CellItem blade = new("blade", "", "", 90, 0, 3, "faction", 0, false, false, null);
+        Check(Decorated(blade).SequenceEqual(["under-ramp", "under-corners", "grade-outline", "grade-gems", "grade-pips", "status-!", "status-U"]),
+            $"drawn in order, badges on top: {string.Join(", ", Decorated(blade))}");
+        CellItem Blueprint(string company, string material) => new("blueprint-look", material, company, 0, 0, -1, "", 0, false, false, null);
+        Check(Decorated(Blueprint("research", "research"), "research").Contains("status-K"), "a known blueprint gets K");
+        Check(!Decorated(Blueprint("research", "research")).Contains("status-K"), "an unknown blueprint gets no K");
+        Check(!Decorated(Blueprint("maker", "maker"), "maker").Contains("status-K"), "an item whose company is a maker is not a blueprint");
+        Check(!Decorated(Blueprint("research", "other"), "research").Contains("status-K"), "company alone naming a research is not enough");
+        Check(Decorated(Blueprint("research", "research") with { Brief = true }, "research").Count == 0, "name-only items are never marked");
+        settings.Blueprint = false;
+        Check(!Decorated(Blueprint("research", "research"), "research").Contains("status-K"), "Learned blueprints off");
+        settings.Blueprint = true;
+
+        bool Known(string map, params TownKnowledge[] discovered)
+        {
+            towns = discovered;
+            return Decorated(new CellItem(map, "", "", 0, 0, -1, "", 0, false, false, null)).Contains("status-M");
+        }
+        const TownKnowledge yes = TownKnowledge.Discovered, no = TownKnowledge.None;
+        Check(Known("map-one", yes, no) && Known("map-both", yes, yes), "a map whose every place is found gets M");
+        Check(!Known("map-one", no, yes) && !Known("map-both", yes, no) && !Known("map-both", no, yes), "a partly known map does not");
+        Check(!Known("map-lost", yes, yes), "a map that names a place this world lacks does not");
+        settings.MapsKnown = false;
+        Check(!Known("map-one", yes, yes), "Known location maps off");
+        settings.MapsKnown = true;
+    }
+
+    static UiControl Plain(string name) => new(name, "Widget", Area, "", "", "", true, new Dictionary<string, string>(), default);
+
+    // ------------------------------------------------------------------ NUE
+
+    static MethodInfo nue = null!;
+
+    static void NueLookup()
+    {
+        // Exactly what NUE does (meitou/InventoryAvatar/ItemMarkersCompatibility.cs).
+        nue = AccessTools.Method(AccessTools.TypeByName("ItemMarkers.ItemCellHook"), "AfterAddItemCell",
+            [typeof(object), typeof(List<UiControl>), typeof(string), typeof(UiRect), typeof(UiRect?)])!;
+        Check(nue is { IsStatic: true }, "NUE finds our cell hook by its name and parameters");
+        Check(ItemCellHook.NamePrefix == "ItemMarkers:item-markers:", "NUE's prefix for our controls");
+    }
+
+    static void Order()
+    {
+        string U(string cell, string part) => $"ItemMarkers:item-markers:{cell}:{part}";
+        List<string> Sorted(params string[] names)
+        {
+            var controls = names.Select(Plain).ToList();
+            ItemCellHook.PutUnderIcons(controls);
+            return [.. controls.Select(c => c.Name)];
+        }
+        string a = "inventory-item-1.1-0", b = "inventory-item-1.1-1";
+        string[] copy = [a + "-background", a + "-icon", U(a, "under-ramp"), U(a, "under-corners"), U(a, "grade-outline"), a];
+        string[] good = [a + "-background", U(a, "under-ramp"), U(a, "under-corners"), a + "-icon", U(a, "grade-outline"), a];
+        Check(Sorted(copy).SequenceEqual(good), "the background marks go under the icon, in order");
+        Check(Sorted([.. copy, "NueRack", .. copy]).SequenceEqual([.. good, "NueRack", .. good]), "a cell drawn twice keeps each copy's marks (NUE's weapon rack)");
+        Check(Sorted(good).SequenceEqual(good), "marks already in place do not move");
+        Check(Sorted(b + "-background", U(b, "under-glow"), b + "-icon", a + "-background", a + "-icon", U(a, "under-glow")).SequenceEqual(
+            [b + "-background", U(b, "under-glow"), b + "-icon", a + "-background", U(a, "under-glow"), a + "-icon"]), "each cell's marks stay with it");
+        Check(Sorted(U(a, "under-glow"), "other").SequenceEqual([U(a, "under-glow"), "other"]), "a mark without its cell stays where it is");
+    }
+
+    /// <summary>NUE's own steps: draw a cell, move it, call our hook with an empty list for each copy, add the marks after the icon.</summary>
+    static void Nue()
+    {
+        const string name = "inventory-item-3.1-9";
+        Cell(name, TipOf(View() with { MaxCharges = 4 }));
+        var window = new List<UiControl>();
+        foreach (var at in (UiRect[])[new(10, 10, 60, 60), new(200, 10, 175, 25)])
+        {
+            window.Add(Plain(name + "-background") with { Bounds = at, Clip = at });
+            window.Add(Plain(name + "-icon"));
+            var marks = new List<UiControl>();
+            nue.Invoke(null, [cells, marks, name, at, (UiRect?)at]);
+            Check(marks.Count == 5, $"NUE's call returns the marks ({marks.Count})");
+            Check(marks.All(m => m.Bounds.X >= at.X && m.Bounds.X + m.Bounds.Width <= at.X + at.Width), "sized for NUE's slot");
+            float lift = at.Y + at.Height - Bottom(marks);
+            Check(lift >= 5, "the charge line is worked out for NUE's call");
+            window.AddRange(marks);
+        }
+        typeof(ItemCellHook).GetMethod("KeepOrder", Any)!.Invoke(null, [window]);
+        foreach (int start in (int[])[0, 7])
+            Check(window[start].Name == name + "-background" && window[start + 1].Name.EndsWith(":under-ramp", StringComparison.Ordinal)
+                && window[start + 2].Name.EndsWith(":under-corners", StringComparison.Ordinal) && window[start + 3].Name == name + "-icon",
+                $"copy {start / 7}: {string.Join(", ", window.Skip(start).Take(4).Select(c => c.Name))}");
+        Check(window[1].Bounds.X < 100 && window[8].Bounds.X >= 200, "each copy kept its own marks");
+
+        var info = Harmony.GetPatchInfo(GameAccess.AddInventoryContent);
+        Check(info!.Postfixes.Single(p => p.owner == "itemmarkers.check").priority == Priority.Last, "our ordering runs after every other mod's");
+
+        // Without the ordering patch, marks drawn over an icon must not include a background that would hide it.
+        var can = typeof(ItemCellHook).GetField("canReorder", Any)!;
+        can.SetValue(null, false);
+        var safe = new List<UiControl>();
+        nue.Invoke(null, [cells, safe, name, Area, (UiRect?)null]);
+        can.SetValue(null, true);
+        Check(safe.Count == 3 && !safe.Any(c => c.Name.Contains(":under-")), "no background when its layer cannot be put right");
+    }
+
+    static float Bottom(List<UiControl> marks) => marks.Single(m => m.Name.EndsWith("grade-pips", StringComparison.Ordinal)).Bounds is var b ? b.Y + b.Height : 0;
+
+    // ------------------------------------------------------------------ settings
+
+    /// <summary>Meitou's own settings group: it accepts the settings, and every choice changes the next cell drawn.</summary>
+    static void Settings()
+    {
+        var group = (ModSettingsGroup)Activator.CreateInstance(typeof(ModSettingsGroup), Any, null, ["ItemMarkers", "ItemMarkers", settings], null)!;
+        ModSetting Setting(string key) => group.Settings.Single(s => s.Key == key);
+        string Picture(int level = 90, string cell = "machine-item-5", InventoryItemView? view = null) => string.Join("\n", Cell(cell, TipOf(view ?? View(level)))
+            .Where(c => c.Name.StartsWith("ItemMarkers:", StringComparison.Ordinal))
+            .Select(c => $"{c.Name} {c.Bounds} {c.TextColour} {c.Background} {string.Join(",", c.Properties.OrderBy(p => p.Key).Select(p => p.Value))}"));
+
+        var defaults = new Dictionary<string, string>
+        {
+            ["Enabled"] = "true", ["Storage"] = "true", ["Rarity"] = "true", ["Background"] = "Rising light", ["Outline"] = "Full", ["GradeMark"] = "Stars",
+            ["Palette"] = "Kenshi", ["MinimumGrade"] = "2", ["Stolen"] = "true", ["FactionUniform"] = "true", ["Blueprint"] = "true", ["MapsKnown"] = "true",
+            ["TradeState"] = "true", ["MarkerSize"] = "14", ["Opacity"] = "100",
+        };
+        Check(group.Settings.Select(s => s.Key).SequenceEqual(defaults.Keys), $"the settings: {string.Join(", ", group.Settings.Select(s => s.Key))}");
+        foreach (var s in group.Settings) Check(string.Equals(s.Text, defaults[s.Key], StringComparison.OrdinalIgnoreCase), $"{s.Key} starts as {s.Text}");
+
+        var load = typeof(ModSetting).GetMethod("Load", Any)!;
+        var choices = new Dictionary<string, string[]>
+        {
+            ["Background"] = MarkerArt.BackgroundNames, ["Outline"] = MarkerArt.OutlineNames, ["GradeMark"] = MarkerArt.MarkNames, ["Palette"] = MarkerArt.PaletteNames,
+        };
+        foreach (var (key, names) in choices)
+        {
+            Check(Setting(key).Options.SequenceEqual(names), $"{key}: the page offers {string.Join(", ", Setting(key).Options)}");
+            var pictures = new HashSet<string>();
+            foreach (string name in names)
+            {
+                Check((bool)load.Invoke(Setting(key), [name])!, $"{key} takes {name}");
+                Check(pictures.Add(Picture()), $"{key} {name} changes the next draw");
+            }
+            load.Invoke(Setting(key), [names[0]]);
+        }
+        int[] levels = [0, 20, 40, 60, 75, 90];
+        for (int minimum = 0; minimum <= 5; minimum++)
+        {
+            load.Invoke(Setting("MinimumGrade"), [minimum.ToString()]);
+            Check(Picture(levels[minimum]) != "" && (minimum == 0 || Picture(levels[minimum - 1]) == ""), $"minimum grade {minimum}");
+        }
+        load.Invoke(Setting("MinimumGrade"), ["2"]);
+        load.Invoke(Setting("Storage"), ["false"]);
+        Check(Picture() == "" && Picture(cell: "machine-out") == "" && Picture(cell: "inventory-item-1.1-0") != "" && Picture(cell: "trade-item-0") != "", "Storage off unmarks only machine cells");
+        load.Invoke(Setting("Storage"), ["true"]);
+        load.Invoke(Setting("Rarity"), ["false"]);
+        Check(Picture() == "" && Picture(view: View() with { StolenFrom = 1 }).Contains("status-!"), "grades off keeps the badges");
+        load.Invoke(Setting("Stolen"), ["false"]);
+        Check(Picture(view: View() with { StolenFrom = 1 }) == "", "Stolen off");
+        load.Invoke(Setting("FactionUniform"), ["false"]);
+        Check(Picture(view: View() with { Uniform = "faction" }) == "", "Faction uniforms off");
+        foreach (string key in (string[])["Rarity", "Stolen", "FactionUniform"]) load.Invoke(Setting(key), ["true"]);
+        load.Invoke(Setting("TradeState"), ["false"]);
+        Check(!Marks(Cell("trade-item-1", TipOf(Stock(true))), "trade-item-1").Contains("status-B"), "Recently traded off, stock");
+        Check(!Marks(Cell("inventory-item-3.1-0", TipOf(View(), Stock(true))), "inventory-item-3.1-0").Contains("status-S"), "Recently traded off, your goods");
+        load.Invoke(Setting("TradeState"), ["true"]);
+        string normal = Picture(view: View() with { StolenFrom = 1 });
+        load.Invoke(Setting("MarkerSize"), ["8"]);
+        Check(Picture(view: View() with { StolenFrom = 1 }) != normal, "Marker size changes the next draw");
+        load.Invoke(Setting("MarkerSize"), ["14"]);
+        load.Invoke(Setting("Opacity"), ["50"]);
+        Check(Picture().Contains(" 0.5"), "opacity reaches the art");
+        load.Invoke(Setting("Opacity"), ["100"]);
+        load.Invoke(Setting("Enabled"), ["false"]);
+        Check(Picture() == "", "markers off");
+        load.Invoke(Setting("Enabled"), ["true"]);
+        var refused = (IList)typeof(ModSettingsGroup).GetMethod("Load", Any)!.Invoke(group, [new Dictionary<string, string> { ["GradeStyle"] = "Corners", ["Pips"] = "false", ["Palette"] = "High contrast" }])!;
+        Check(refused.Count == 2 && settings.Palette == "High contrast", "older saved styles are ignored; a saved colour set is kept");
+    }
+
+    /// <summary>An error turns the marks off with one line. NUE marks already drawn are still put under their icon, and cells keep drawing.</summary>
+    static void AfterAnError()
+    {
+        Check(errors.Count == 0, $"no error before this: {string.Join(" | ", errors)}");
+        const string name = "inventory-item-3.1-9";
+        Cell(name, TipOf(View()));
+        var marks = new List<UiControl>();
+        nue.Invoke(null, [cells, marks, name, Area, (UiRect?)null]);
+        List<UiControl> window = [Plain(name + "-background"), Plain(name + "-icon"), .. marks];
+        // Another cell of the same window fails: its interface has no session.
+        var session = ui.GetType().GetFields(Any).First(f => f.FieldType == typeof(WorldSession));
+        var real = session.GetValue(ui);
+        var broken = RuntimeHelpers.GetUninitializedObject(typeof(WorldSession));
+        GC.SuppressFinalize(broken);
+        session.SetValue(ui, broken);
+        var other = Cell("inventory-item-3.1-10", TipOf(View()));
+        Cell("inventory-item-3.1-11", TipOf(View()));
+        session.SetValue(ui, real);
+        Check(other.Count == 2 && other[^1].Name == "inventory-item-3.1-10", "the game's own cell is drawn all the same");
+        Check(errors.Count == 1 && errors[0].Contains("off for this session"), $"one line: {string.Join(" | ", errors)}");
+        typeof(ItemCellHook).GetMethod("KeepOrder", Any)!.Invoke(null, [window]);
+        Check(window[1].Name.EndsWith(":under-ramp", StringComparison.Ordinal) && window[3].Name == name + "-icon", "marks already drawn still go under their icon");
+        Check(Marks(Cell(name, TipOf(View())), name).Count == 0, "and nothing more is marked");
+    }
+}

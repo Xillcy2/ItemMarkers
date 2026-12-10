@@ -1,0 +1,8 @@
+{
+  "id": "ItemMarkers",
+  "apiVersion": 3,
+  "version": "4.0.0",
+  "gameVersion": ">=0.24.4",
+  "assemblies": ["ItemMarkers.dll"],
+  "entry": "ItemMarkers.ItemMarkersMod"
+}

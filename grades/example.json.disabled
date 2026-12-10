@@ -1,0 +1,12 @@
+{
+  "SchemaVersion": 1,
+  "Rules": [
+    {
+      "ItemId": "replace-with-an-fcs-item-id",
+      "Type": "ITEM",
+      "Rank": 5,
+      "Colour": "#fceb0d",
+      "Priority": 0
+    }
+  ]
+}

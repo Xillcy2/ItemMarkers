@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Item Markers: a code mod for Meitou (code-mod API 3). One DLL for the newest Meitou, built with the .NET 11 SDK
+    (MeitouMods/_sdk/dotnet11/dotnet.exe). The game supplies its own DLLs (Private false).
+
+      dotnet build -c Release                       against the default game folder below
+      dotnet build -c Release -p:GameDir=<folder>   against another game (a folder holding MeitouClient.dll); or set MEITOU_GAME_DIR
+
+    A Release build fills dist\ItemMarkers\ with the whole package: what the mod needs to run, and its source files.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>ItemMarkers</AssemblyName>
+    <RootNamespace>ItemMarkers</RootNamespace>
+    <Version>4.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GameDir Condition="'$(GameDir)' == '' and '$(MEITOU_GAME_DIR)' != ''">$(MEITOU_GAME_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(LOCALAPPDATA)\Meitou\versions\0.24.4</GameDir>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;tools/**;**/bin/**;**/obj/**;**/dist/**</DefaultItemExcludes>
+    <AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="MeitouClient" HintPath="$(GameDir)\MeitouClient.dll" Private="false" />
+    <Reference Include="Meitou.Simulation" HintPath="$(GameDir)\Meitou.Simulation.dll" Private="false" />
+    <Reference Include="Meitou.Data" HintPath="$(GameDir)\Meitou.Data.dll" Private="false" />
+    <Reference Include="Meitou.Core" HintPath="$(GameDir)\Meitou.Core.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(GameDir)\0Harmony.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameDir)\MeitouClient.dll')"
+           Text="No Meitou game at '$(GameDir)'. Build with -p:GameDir=&lt;folder holding MeitouClient.dll&gt; or set MEITOU_GAME_DIR." />
+    <Message Importance="high" Text="$(MSBuildProjectName): building against $(GameDir)" />
+  </Target>
+
+  <Target Name="MeitouDist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup><MeitouDistDir>$(MSBuildProjectDirectory)\dist\ItemMarkers\</MeitouDistDir></PropertyGroup>
+    <ItemGroup>
+      <MeitouDistFile Include="$(TargetPath)" />
+      <MeitouDistFile Include="$(MSBuildProjectDirectory)\meitou.json;$(MSBuildProjectDirectory)\ItemMarkers.mod;$(MSBuildProjectDirectory)\README.txt;$(MSBuildProjectDirectory)\ItemMarkers_Atlas.png" />
+    </ItemGroup>
+    <RemoveDir Directories="$(MeitouDistDir)" />
+    <Copy SourceFiles="@(MeitouDistFile)" DestinationFolder="$(MeitouDistDir)" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\grades\example.json.disabled" DestinationFolder="$(MeitouDistDir)grades" />
+    <ItemGroup>
+      <MeitouSource Include="$(MSBuildProjectDirectory)\*.cs;$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\README.md" />
+      <MeitouTests Include="$(MSBuildProjectDirectory)\tests\*.cs;$(MSBuildProjectDirectory)\tests\*.csproj" />
+    </ItemGroup>
+    <Copy SourceFiles="@(MeitouSource)" DestinationFolder="$(MeitouDistDir)" />
+    <Copy SourceFiles="@(MeitouTests)" DestinationFolder="$(MeitouDistDir)tests" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\tools\make_atlas.py" DestinationFolder="$(MeitouDistDir)tools" />
+  </Target>
+</Project>
