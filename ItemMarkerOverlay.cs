@@ -79,7 +79,7 @@ sealed class ItemMarkerOverlay
         // Badges are placed first: they keep their place, and the grade's number makes room for them.
         badges.Clear();
         MarkerArt.AddStatuses(badges, context.Bounds, context.Clip, context.UiScale, active, StatusOrderIndex, look);
-        if (settings.Rarity && TryGrade(record, runtimeType, item.Material, item.Level, item.Quality) is { } grade
+        if (settings.Rarity && TryGrade(record, runtimeType, item.Material, item.Level) is { } grade
             && grade.Rank >= Math.Clamp(settings.MinimumGrade, 0, 5))
             MarkerArt.AddGrade(marks.Under, marks.Over, context.Bounds, context.Clip, context.UiScale, grade.Rank, grade.Colour, look, context.ChargeBar, badges);
         marks.Over.AddRange(badges);
@@ -99,7 +99,7 @@ sealed class ItemMarkerOverlay
                     warm.Clear();
                     controls.Clear();
                     controls.Add(new("warm-up-background", "Widget", cell, "", "", "", true, new Dictionary<string, string>(), default));
-                    Decorate(new("inventory-item-warm-up", cell, cell, 1, new(record.StringId, "", "", grade, grade, 0, faction, 0, false, false, null), false,
+                    Decorate(new("inventory-item-warm-up", cell, cell, 1, new(record.StringId, "", "", grade, 0, faction, 0, false, false, null), false,
                         new HashSet<string>(), []), warm);
                     ItemCellHook.Insert(controls, "warm-up", cell, warm);
                     ItemCellHook.PutUnderIcons(controls);
@@ -112,7 +112,7 @@ sealed class ItemMarkerOverlay
 
     MarkerLook Look() => new(settings.Background, settings.Outline, settings.GradeMark, settings.Palette, settings.MarkerSize, settings.Opacity, atlasReady);
 
-    Grade? TryGrade(GameRecord record, FcsRecordType type, string material, int level, float quality)
+    Grade? TryGrade(GameRecord record, FcsRecordType type, string material, int level)
     {
         GradeRule? best = null;
         if (rulesByItem.TryGetValue(record.StringId, out var itemRules)) Consider(itemRules, record, type, material, level, ref best);
@@ -129,8 +129,9 @@ sealed class ItemMarkerOverlay
                 rank = ModelGradeFor(type, level)!.Value;
                 break;
             case FcsRecordType.Armour:
-                if (record.Type != FcsRecordType.Armour || !HasCoverage(record) || ArmourQualityGrade(quality) is not { } armourGrade) return null;
-                rank = armourGrade;
+                // Meitou’s armour tooltip grades the level and only shows it for covered armour at levels 1–99.
+                if (record.Type != FcsRecordType.Armour || level is <= 0 or >= 100 || !HasCoverage(record)) return null;
+                rank = ArmourTooltip.GradeOf(level);
                 break;
             case FcsRecordType.Crossbow:
             case FcsRecordType.LimbReplacement:
@@ -155,9 +156,6 @@ sealed class ItemMarkerOverlay
         FcsRecordType.Crossbow or FcsRecordType.LimbReplacement when level is >= 0 and <= 100 => ArmourTooltip.GradeOf(level),
         _ => null,
     };
-
-    internal static int? ArmourQualityGrade(float quality) =>
-        float.IsFinite(quality) && quality is >= 0 and <= 100 ? ArmourTooltip.GradeOf(quality) : null;
 
     internal static bool ProfileSchemaSupported(int version) => version == 1;
 

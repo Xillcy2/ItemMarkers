@@ -21,10 +21,6 @@ for (int level = 0; level <= 100; level++)
 Check(ItemMarkerOverlay.WeaponGrade(int.MaxValue) == 5, "high modded weapon level must remain grade 5");
 Check(ItemMarkerOverlay.ModelGradeFor(FcsRecordType.Crossbow, 80) == 4, "crossbow grade must follow model level, not quality");
 Check(ItemMarkerOverlay.ModelGradeFor(FcsRecordType.LimbReplacement, 95) == 5, "prosthetic grade must follow model level");
-Check(ItemMarkerOverlay.ModelGradeFor(FcsRecordType.Armour, 80) is null, "armor must use quality and coverage, not the model-level path");
-Check(ItemMarkerOverlay.ArmourQualityGrade(0) == 0, "quality zero is a meaningful base-game quality");
-Check(ItemMarkerOverlay.ArmourQualityGrade(float.NaN) is null, "missing/non-finite armor quality must fail closed");
-Check(ItemMarkerOverlay.ArmourQualityGrade(101) is null, "out-of-range armor quality must fail closed");
 Check(ItemMarkerOverlay.ProfileSchemaSupported(1) && !ItemMarkerOverlay.ProfileSchemaSupported(0) && !ItemMarkerOverlay.ProfileSchemaSupported(2), "only supported profile schema version is accepted");
 var validRule = new ItemMarkerOverlay.GradeRule { ItemId = "synthetic_weapon", Type = "WEAPON", Rank = 3, Colour = "#33aaee" };
 Check(validRule.Valid(), "valid synthetic profile rule must be accepted");

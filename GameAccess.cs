@@ -11,7 +11,7 @@ namespace ItemMarkers;
 /// What the game says about the item in a cell (its internal <c>TooltipRuntime.ItemTip</c>). <see cref="Brief"/>: only the name is known (the item
 /// held by the mouse). <see cref="Goods"/>: with <see cref="Trade"/>, the player's own item in a trade; otherwise the trader's stock.
 /// </summary>
-readonly record struct CellItem(string Record, string Material, string Company, int Level, float Quality, int StolenFrom, string Uniform,
+readonly record struct CellItem(string Record, string Material, string Company, int Level, int StolenFrom, string Uniform,
     float MaxCharges, bool Brief, bool Goods, TradeItemView? Trade);
 
 /// <summary>
@@ -34,7 +34,9 @@ static class GameAccess
     internal static readonly MethodInfo? AddInventoryContent = Router is null ? null : AccessTools.Method(Router, "AddInventoryContent");
 
     static readonly Func<object, object?>? cellsInterface = Read<object?>(Cells, Cells?.GetFields(Any).FirstOrDefault(f => f.FieldType == Interface));
-    static readonly Func<object, WorldSession?>? session = Read<WorldSession?>(Interface, Interface?.GetFields(Any).FirstOrDefault(f => f.FieldType == typeof(WorldSession)));
+    /// <summary><c>PlayerInterface.Session</c>: since Meitou 0.28 an internal property of type <see cref="ClientSession"/> (a local game's
+    /// <see cref="WorldSession"/> or a multiplayer client's replica); only its snapshot is read.</summary>
+    static readonly Func<object, ClientSession?>? session = Read<ClientSession?>(Interface, Interface?.GetProperty("Session", Any));
     static readonly Func<object, float>? uiScale = Read<float>(Interface, Interface?.GetProperty("UiScale", Any));
     static readonly Func<object, object?>? tooltips = Read<object?>(Interface, Interface?.GetProperty("TooltipRuntime", Any));
     static readonly Func<object, IDictionary?>? itemTips = Read<IDictionary?>(Tooltips, Tooltips?.GetField("ItemTips", Any));
@@ -51,7 +53,7 @@ static class GameAccess
 
     /// <summary>The interface an <c>ItemCells</c> part belongs to.</summary>
     internal static object? InterfaceOf(object cells) => cellsInterface!(cells);
-    internal static WorldSession? Session(object ui) => session!(ui);
+    internal static ClientSession? Session(object ui) => session!(ui);
     internal static float UiScale(object ui) => uiScale!(ui) is var s && float.IsFinite(s) && s > 0 ? s : 1;
 
     /// <summary>

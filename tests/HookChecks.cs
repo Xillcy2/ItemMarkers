@@ -68,6 +68,10 @@ static class HookChecks
         var file = new FcsFile();
         void Add(FcsRecordType type, string id) => file.Records.Add(new FcsRecord { RecordType = type, StringId = id, Name = id });
         Add(FcsRecordType.Weapon, "blade");
+        var armour = new FcsRecord { RecordType = FcsRecordType.Armour, StringId = "test-coat", Name = "Test coat" };
+        armour.References["part coverage"] = [new FcsReference("chest", 100, 0, 0)];
+        file.Records.Add(armour);
+        Add(FcsRecordType.Armour, "no-coverage");
         Add(FcsRecordType.Faction, "faction");
         Add(FcsRecordType.Item, "blueprint-look");
         Add(FcsRecordType.Research, "research");
@@ -114,7 +118,7 @@ static class HookChecks
         GC.SuppressFinalize(session);
         typeof(WorldSession).GetField("_held", Any)!.SetValue(session, true);
         typeof(WorldSession).GetField("_heldCurrent", Any)!.SetValue(session, snapshot);
-        interfaceType.GetFields(Any).First(f => f.FieldType == typeof(WorldSession)).SetValue(ui, session);
+        interfaceType.GetFields(Any).First(f => f.FieldType == typeof(ClientSession)).SetValue(ui, session);
 
         var host = interfaceType.GetField("_uiHost", Any)!;
         host.SetValue(ui, Activator.CreateInstance(host.FieldType, true));
@@ -184,6 +188,25 @@ static class HookChecks
         Cell("machine-item-0", TipOf(View(90) with { StolenFrom = 3 }), both);
         string Outline(IEnumerable<UiControl> part) => part.Single(c => c.Name.EndsWith(":grade-outline", StringComparison.Ordinal)).Properties["ImageRect"];
         string Sprite(int grade) => Atlas.Outline[1][grade] is var s ? $"{s.X} {s.Y} {s.Width} {s.Height}" : "";
+        settings.MinimumGrade = 0;
+        foreach (var (level, rank) in new[] { (5, 0), (20, 1), (40, 2), (60, 3), (80, 4), (95, 5) })
+        {
+            // Quality is unrelated to armor grade on this host. The tooltip uses Level.
+            var coat = View(level, "test-coat") with { Quality = 100 };
+            Check(Outline(Cell("inventory-item-0", TipOf(coat))) == Sprite(rank), $"armour level {level} must draw grade {rank}, even at quality 100");
+            var stock = Stock(false);
+            typeof(TradeItemView).GetProperty("Record")!.SetValue(stock, coat.Record);
+            typeof(TradeItemView).GetProperty("Level")!.SetValue(stock, level);
+            typeof(TradeItemView).GetProperty("Quality")!.SetValue(stock, coat.Quality);
+            Check(Outline(Cell("trade-item-0", TipOf(stock))) == Sprite(rank), $"trader armour level {level} must draw grade {rank}");
+        }
+        settings.MinimumGrade = 2;
+        const string ungraded = "inventory-item-1";
+        foreach (int level in new[] { -1, 0, 100, 101 })
+            Check(Marks(Cell(ungraded, TipOf(View(level, "test-coat") with { Quality = 100 })), ungraded).Count == 0,
+                $"armour level {level} has no grade in the game tooltip");
+        Check(Marks(Cell(ungraded, TipOf(View(95, "no-coverage") with { Quality = 100 })), ungraded).Count == 0,
+            "armour with no coverage has no grade");
         Check(Outline(both.Take(second)) == Sprite(3) && Outline(both.Skip(second)) == Sprite(5), "two storage windows keep their own grades");
         Check(!both.Take(second).Any(c => c.Name.EndsWith("status-!", StringComparison.Ordinal)) && both.Skip(second).Any(c => c.Name.EndsWith("status-!", StringComparison.Ordinal)), "and their own badges");
         Check(both[second].Name == "machine-item-0-background" && both[^1].Name == "machine-item-0", "the second window's marks stay in its own cell");
@@ -220,10 +243,10 @@ static class HookChecks
             overlay.Decorate(new("machine-item-0", Area, null, 1, item, false, new HashSet<string>(known), towns), m);
             return [.. m.Under.Concat(m.Over).Select(c => c.Name)];
         }
-        CellItem blade = new("blade", "", "", 90, 0, 3, "faction", 0, false, false, null);
+        CellItem blade = new("blade", "", "", 90, 3, "faction", 0, false, false, null);
         Check(Decorated(blade).SequenceEqual(["under-ramp", "under-corners", "grade-outline", "grade-gems", "grade-pips", "status-!", "status-U"]),
             $"drawn in order, badges on top: {string.Join(", ", Decorated(blade))}");
-        CellItem Blueprint(string company, string material) => new("blueprint-look", material, company, 0, 0, -1, "", 0, false, false, null);
+        CellItem Blueprint(string company, string material) => new("blueprint-look", material, company, 0, -1, "", 0, false, false, null);
         Check(Decorated(Blueprint("research", "research"), "research").Contains("status-K"), "a known blueprint gets K");
         Check(!Decorated(Blueprint("research", "research")).Contains("status-K"), "an unknown blueprint gets no K");
         Check(!Decorated(Blueprint("maker", "maker"), "maker").Contains("status-K"), "an item whose company is a maker is not a blueprint");
@@ -236,7 +259,7 @@ static class HookChecks
         bool Known(string map, params TownKnowledge[] discovered)
         {
             towns = discovered;
-            return Decorated(new CellItem(map, "", "", 0, 0, -1, "", 0, false, false, null)).Contains("status-M");
+            return Decorated(new CellItem(map, "", "", 0, -1, "", 0, false, false, null)).Contains("status-M");
         }
         const TownKnowledge yes = TownKnowledge.Discovered, no = TownKnowledge.None;
         Check(Known("map-one", yes, no) && Known("map-both", yes, yes), "a map whose every place is found gets M");
@@ -402,7 +425,7 @@ static class HookChecks
         nue.Invoke(null, [cells, marks, name, Area, (UiRect?)null]);
         List<UiControl> window = [Plain(name + "-background"), Plain(name + "-icon"), .. marks];
         // Another cell of the same window fails: its interface has no session.
-        var session = ui.GetType().GetFields(Any).First(f => f.FieldType == typeof(WorldSession));
+        var session = ui.GetType().GetFields(Any).First(f => f.FieldType == typeof(ClientSession));
         var real = session.GetValue(ui);
         var broken = RuntimeHelpers.GetUninitializedObject(typeof(WorldSession));
         GC.SuppressFinalize(broken);

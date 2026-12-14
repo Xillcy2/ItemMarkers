@@ -1,5 +1,39 @@
-# ItemMarkers
+# Item Markers for Meitou (4.0.2)
 
-Source snapshot for version 4.0.0. The installable release is on Steam Workshop.
+A read-only C# code mod for **the newest Meitou** (built and tested on 0.28.2, net11.0, mod API 9; older versions are not supported).
+What players see and every setting: `README.txt`. Design and checks: `Kenshi Modding/MeitouClient Notes/item-markers-v4/spec.md`.
 
-[Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3834849740) · [GitHub source](https://github.com/Xillcy2/ItemMarkers)
+## How it works
+
+- `ItemCellHook.cs` adds a Harmony postfix to `Meitou.Game.Ui.ItemCells.AddItemCell`, which draws every item cell (inventory, loot, trade, storage,
+  containers, furnaces, benches). It inserts background marks after the cell's own background and the others after its icon.
+- The item comes from the tooltip entry the game stored for that cell **in the same call**. Two storage windows reuse the same cell names, so
+  never read that entry later. `GameAccess.cs` holds every private game member used, compiled once. A missing one turns the mod off with one log line.
+- `ItemMarkerOverlay.cs` decides what to mark, `MarkerArt.cs` lays out the pictures and `RecordTypes.cs` reads type names in grade profiles.
+- `WarmUp` runs the marking once while the game loads. Without it, the first item window paused for about 40 ms.
+- **Keep for NUE:** the private method `AfterAddItemCell(object, List<UiControl>, string, UiRect, UiRect?)` and the control name prefix
+  `ItemMarkers:item-markers:`. NUE finds both by name, and adds our marks after its icons. `KeepOrder` then moves the backgrounds back under them.
+
+## Art
+
+`python3 tools/make_atlas.py` draws everything and writes `ItemMarkers_Atlas.png` and `Atlas.cs` together. Rebuild afterwards: the mod checks the
+picture's SHA-256 and draws plain frames if it does not match. There are separate sets for 720p, 1080p and 1440p and up. Backgrounds are white,
+tinted with one colour each. The art is our own; none comes from another mod or game.
+
+## Custom grades
+
+Put UTF-8 `.json` profiles in `grades/` beside `ItemMarkers.dll`, then restart Meitou. Start from `example.json.disabled`. Limits: 64 files, 64 KiB
+per file, 512 rules. Conditions are exact ids or types, all of them must match, and at least one is required. A bad file is skipped whole. Higher
+priority wins, then file name order, then rule order.
+
+## Build, check, install
+
+    ../_sdk/dotnet11/dotnet.exe build ItemMarkers.csproj -c Release
+    ../_sdk/dotnet11/dotnet.exe build tests/ItemMarkers.Checks.csproj -c Release
+    ../_sdk/dotnet11/dotnet.exe tests/bin/Release/net11.0/ItemMarkers.Checks.dll
+
+The first command fills `dist/ItemMarkers/` with the whole package, source files included. `-p:GameDir=<folder holding MeitouClient.dll>` builds against
+another game. The checks cover rules, art (shapes measured without colour at 720p, stretching, every mix of settings) and the real game classes.
+
+`bash tools/install.sh` replaces the whole installed folder with `dist/ItemMarkers/`, after backing it up. It leaves `mods.cfg`, the trust list
+and the Workshop alone. Start Meitou with `ITEMMARKERS_PROFILE=1` to log the hook's average and longest times.

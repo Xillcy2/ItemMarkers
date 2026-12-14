@@ -1,10 +1,10 @@
-ITEM MARKERS FOR MEITOU (4.0.0)
+ITEM MARKERS FOR MEITOU (4.0.2)
 
 A C# mod inspired by Item Markers (QoL) by LEOPARD. It contains none of that mod's code or art.
 
 REQUIREMENTS
 
-It needs the newest Meitou with code mods allowed (built and tested on 0.24.4). Older versions are not supported. It does not work in original Kenshi or RE_Kenshi. If a later Meitou changes how item cells are drawn, the mod turns itself off with one line in the log until it is updated.
+It needs the newest Meitou with code mods allowed (built and tested on 0.28.2). Older versions are not supported. It does not work in original Kenshi or RE_Kenshi. If a later Meitou changes how item cells are drawn, the mod turns itself off with one line in the log until it is updated.
 
 WHAT IT SHOWS
 
