@@ -1,6 +1,6 @@
-# Item Markers for Meitou (4.0.2)
+# Item Markers for Meitou (4.1.0)
 
-A read-only C# code mod for **the newest Meitou** (built and tested on 0.28.2, net11.0, mod API 9; older versions are not supported).
+A read-only C# code mod for **the newest Meitou** (built and tested on 0.30.2 and 0.30.3-nightly.20261215, net11.0, mod API 9; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0).
 What players see and every setting: `README.txt`. Design and checks: `Kenshi Modding/MeitouClient Notes/item-markers-v4/spec.md`.
 
 ## How it works

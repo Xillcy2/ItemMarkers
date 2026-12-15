@@ -48,6 +48,10 @@ static class HookChecks
             Check(ItemCellHook.Install(harmony, Overlay(), errors.Add, _ => { }), "both patches applied");
             var patched = harmony.GetPatchedMethods().Select(m => m.Name).Order().ToList();
             Check(patched.SequenceEqual(["AddInventoryContent", "AddItemCell"]), $"patched: {string.Join(", ", patched)}");
+            Check(ThemeHook.Install(harmony, errors.Add) is null, "the Meitou theme's item windows patched");
+            Check(Harmony.GetPatchInfo(AccessTools.Method(AccessTools.TypeByName("Meitou.Game.Ui.Hud.MeitouInventoryWindows"), "DrawScreen")) is { } screen
+                && screen.Prefixes.Count == 1 && screen.Transpilers.Count == 1, "DrawScreen has our prefix and transpiler");
+            Theme();
             ItemCellHook.WarmUp();
             RealCells();
             Rules();
@@ -58,6 +62,17 @@ static class HookChecks
         finally { harmony.UnpatchAll("itemmarkers.check"); }
         Check(errors.Count == 1, $"one line for the error made on purpose, the hook reported: {string.Join(" | ", errors)}");
         return checks;
+    }
+
+    /// <summary>Our controls (any type) go to our painter in the Meitou theme; the game's own controls keep its rule.</summary>
+    static void Theme()
+    {
+        UiControl Control(string name, string type) => new(name, type, new(0, 0, 10, 10), "", "", "", true, new Dictionary<string, string>(), default);
+        foreach (var type in (string[])["ImageBox", "Widget", "TextBox"])
+            Check(ThemeHook.IsIcon(Control(ItemCellHook.NamePrefix + "inv-1:grade-outline", type)), $"our {type} is drawn by the theme hook");
+        Check(ThemeHook.IsIcon(Control("inventory-item-3-icon", "ImageBox")), "the game's icon is still an icon");
+        Check(!ThemeHook.IsIcon(Control("inventory-item-3-label", "ImageBox")), "another game image is still skipped as before");
+        Check(!ThemeHook.IsIcon(Control("inventory-item-3-icon", "Widget")), "the game's rule for non-images is unchanged");
     }
 
     // ------------------------------------------------------------------ set-up

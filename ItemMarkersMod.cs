@@ -19,7 +19,12 @@ public sealed class ItemMarkersMod : IMod
         try { ItemCellHook.WarmUp(); }
         catch (Exception e) { context.LogError($"warm-up skipped, the first item window may open slowly ({e.GetBaseException().Message})"); }
         if (!ordered) context.LogError("cells redrawn by other mods get no background: ScreenRouter.AddInventoryContent could not be patched");
-        context.Log("ready: 4.0.2, inventory, loot, trader, storage and machine cells" + (atlasProblem is null ? "" : " (plain fallback look)"));
+        string? theme;
+        try { theme = ThemeHook.Install(context.Harmony, context.LogError); }
+        catch (Exception e) { theme = $"could not patch its item windows ({e.GetBaseException().Message})"; }
+        if (theme is not null) context.LogError($"no marks with the Meitou UI theme (the classic theme still has them): {theme}");
+        context.Log("ready: 4.1.0, inventory, loot, trader, storage and machine cells, classic" + (theme is null ? " and Meitou UI themes" : " UI theme only")
+            + (atlasProblem is null ? "" : " (plain fallback look)"));
     }
 }
 
