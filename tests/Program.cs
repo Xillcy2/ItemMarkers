@@ -62,6 +62,19 @@ Check(!ItemMarkerOverlay.AllSitesDiscovered([0, 1, 2], partial), "partially know
 Check(!ItemMarkerOverlay.AllSitesDiscovered([], allKnown), "map with no references must fail closed");
 Check(!ItemMarkerOverlay.AllSitesDiscovered([0, 3], allKnown), "out-of-range map references must fail closed");
 
+// Blueprint kinds: the most numerous unlock wins, ties go to the earlier kind, nothing unlocked is no kind.
+static Func<string, int> Refs(params (string Field, int Count)[] counts) => f => counts.Where(c => c.Field == f).Sum(c => c.Count);
+Check(ItemMarkerOverlay.KindOf(Refs(("enable weapon type", 3))) == ItemMarkerOverlay.BlueprintKind.Weapon, "a weapon research is a weapon blueprint");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable weapon model", 1), ("enable armour", 2))) == ItemMarkerOverlay.BlueprintKind.Armour, "the most numerous unlock wins");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable backpack", 1))) == ItemMarkerOverlay.BlueprintKind.Armour, "backpacks count as armour");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable buildings", 1), ("enable item", 1))) == ItemMarkerOverlay.BlueprintKind.Building, "ties go to the earlier kind");
+Check(ItemMarkerOverlay.KindOf(Refs(("improve buildings", 2))) == ItemMarkerOverlay.BlueprintKind.Building, "building upgrades are buildings");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable robotics", 1))) == ItemMarkerOverlay.BlueprintKind.Robotics, "robotic limbs");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable crossbow", 1))) == ItemMarkerOverlay.BlueprintKind.Crossbow, "crossbows");
+Check(ItemMarkerOverlay.KindOf(Refs()) is null && ItemMarkerOverlay.KindOf(Refs(("requirements", 4))) is null, "a research that unlocks nothing has no kind");
+Check(Enum.GetValues<ItemMarkerOverlay.BlueprintKind>().Length == MarkerArt.KindColours.Length && Atlas.Kinds.All(set => set.Length == MarkerArt.KindColours.Length),
+    "one colour and one icon per kind");
+
 int artChecks = ArtChecks.Run();
 int hookChecks = HookChecks.Run();
 Console.WriteLine($"ItemMarkers checks passed (rules, maps and profiles; {artChecks} art checks; {hookChecks} settings, cell and hook checks).");

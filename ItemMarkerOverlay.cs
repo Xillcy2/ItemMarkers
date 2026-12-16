@@ -30,6 +30,7 @@ sealed class ItemMarkerOverlay
     readonly Dictionary<string, GradeRule[]> rulesByMaterial = new(StringComparer.Ordinal);
     readonly Dictionary<FcsRecordType, GradeRule[]> rulesByType = [];
     readonly GradeRule[] untypedRules;
+    readonly Dictionary<string, BlueprintKind> blueprintKinds;
 
     public ItemMarkerOverlay(GameDatabase data, PopulationData population, ItemMarkerSettings settings, Action<string> logError, bool atlasReady)
     {
@@ -39,6 +40,7 @@ sealed class ItemMarkerOverlay
         this.logError = logError;
         this.atlasReady = atlasReady;
         mapSites = BuildMapSites();
+        blueprintKinds = BuildBlueprintKinds();
         gradeRules = LoadGradeRules();
         foreach (var group in gradeRules.Where(r => r.ItemId is not null).GroupBy(r => r.ItemId!, StringComparer.Ordinal))
             rulesByItem[group.Key] = group.OrderByDescending(r => r.Priority).ThenBy(r => r.Order).ToArray();
@@ -82,7 +84,45 @@ sealed class ItemMarkerOverlay
         if (settings.Rarity && TryGrade(record, runtimeType, item.Material, item.Level) is { } grade
             && grade.Rank >= Math.Clamp(settings.MinimumGrade, 0, 5))
             MarkerArt.AddGrade(marks.Under, marks.Over, context.Bounds, context.Clip, context.UiScale, grade.Rank, grade.Colour, look, context.ChargeBar, badges);
+        if (runtimeType == FcsRecordType.Blueprint && settings.BlueprintKinds != MarkerArt.KindsOff
+            && blueprintKinds.TryGetValue(item.Company, out var kind))
+            MarkerArt.AddKind(marks.Over, context.Bounds, context.Clip, context.UiScale, (int)kind, look,
+                settings.BlueprintKinds == MarkerArt.KindsIconAndFrame, badges);
         marks.Over.AddRange(badges);
+    }
+
+    /// <summary>
+    /// What each research teaches, by the most numerous kind of thing it unlocks (ties go to the earlier kind). A research that unlocks nothing
+    /// (a level upgrade) has no kind and its blueprint gets no icon.
+    /// </summary>
+    Dictionary<string, BlueprintKind> BuildBlueprintKinds()
+    {
+        var kinds = new Dictionary<string, BlueprintKind>(StringComparer.Ordinal);
+        foreach (var research in data.OfType(FcsRecordType.Research))
+            if (KindOf(research.ReferenceCount) is { } kind) kinds[research.StringId] = kind;
+        return kinds;
+    }
+
+    /// <summary>The fields of a RESEARCH record that unlock things, and the kind each one counts toward.</summary>
+    internal static readonly (string Field, BlueprintKind Kind)[] UnlockFields =
+    [
+        ("enable weapon type", BlueprintKind.Weapon), ("enable weapon model", BlueprintKind.Weapon),
+        ("enable armour", BlueprintKind.Armour), ("enable backpack", BlueprintKind.Armour),
+        ("enable crossbow", BlueprintKind.Crossbow),
+        ("enable robotics", BlueprintKind.Robotics),
+        ("enable buildings", BlueprintKind.Building), ("improve buildings", BlueprintKind.Building),
+        ("enable item", BlueprintKind.Item),
+    ];
+
+    /// <summary>A research's kind from <paramref name="count"/>, its number of references in a field; null when it unlocks nothing.</summary>
+    internal static BlueprintKind? KindOf(Func<string, int> count)
+    {
+        Span<int> totals = stackalloc int[6];
+        foreach (var (field, kind) in UnlockFields) totals[(int)kind] += Math.Max(0, count(field));
+        int best = -1;
+        for (int k = 0; k < totals.Length; k++)
+            if (totals[k] > 0 && (best < 0 || totals[k] > totals[best])) best = k;
+        return best < 0 ? null : (BlueprintKind)best;
     }
 
     /// <summary>Marks a made-up weapon and piece of armour in a cell nobody sees, with every grade and badge, so all this code is ready to run.</summary>
@@ -241,6 +281,8 @@ sealed class ItemMarkerOverlay
     static bool FiniteRect(UiRect r) => float.IsFinite(r.X) && float.IsFinite(r.Y) && float.IsFinite(r.Width) && float.IsFinite(r.Height);
 
     enum StatusKind { Stolen, Uniform, Blueprint, Map, BuyBack, SellBack }
+    /// <summary>What a blueprint teaches; the order of the atlas's Kinds sprites and <see cref="MarkerArt.KindColours"/>.</summary>
+    internal enum BlueprintKind { Weapon, Armour, Crossbow, Robotics, Building, Item }
     readonly record struct Grade(int Rank, Vector4 Colour);
 
     internal sealed class GradeProfile

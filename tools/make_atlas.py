@@ -20,7 +20,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 ATLAS_NAME = "ItemMarkers_Atlas.png"
@@ -155,6 +155,8 @@ PIP_SIZE, PIP_STEP = 9, 7   # five-pointed stars, one per grade step
 CHIP_SIZE, OVERFLOW_WIDTH = 11, 15
 TRIANGLE_W, TRIANGLE_H = 14, 13   # a triangle covers half its box: drawn larger so it weighs as much as a square badge
 CHIP_GLYPHS = ["!", "U", "K", "M", "B", "S"]   # order = the overlay's StatusKind
+KIND_SIZE = 14     # blueprint kind icons: a silhouette in a 13-pixel box plus its dark rim
+KIND_NAMES = ["weapon", "armour", "crossbow", "robotics", "building", "item"]   # order = the overlay's BlueprintKind
 
 
 def shape_depth(g: int, x: float, y: float, w: float, h: float, c: float) -> float:
@@ -349,6 +351,85 @@ def draw_chip(d: int, glyph: str, font: Path, width: int = CHIP_SIZE, triangle: 
     return c
 
 
+def kind_masks(kind: str, d: int):
+    """A blueprint kind's silhouette and its dark inner lines, as 'L' masks at density d (drawn at 8x, box-filtered)."""
+    k = 8
+    s = d * k
+    W = H = KIND_SIZE * s
+    fill = Image.new("L", (W, H), 0)
+    lines = Image.new("L", (W, H), 0)
+    f, l = ImageDraw.Draw(fill), ImageDraw.Draw(lines)
+
+    def P(pts):
+        return [((x + 0.5) * s, (y + 0.5) * s) for x, y in pts]
+
+    def rect(draw, x0, y0, x1, y1, value=255):
+        draw.rectangle(P([(x0, y0), (x1, y1)]), fill=value)
+
+    if kind == "weapon":
+        # a sword pointing up and right
+        c, a = 6.5, math.radians(45)
+
+        def rot(pts):
+            return [(c + x * math.cos(a) - y * math.sin(a), c + x * math.sin(a) + y * math.cos(a)) for x, y in pts]
+        f.polygon(P(rot([(-1.05, 1.3), (-1.05, -5.2), (0, -6.9), (1.05, -5.2), (1.05, 1.3)])), fill=255)
+        f.polygon(P(rot([(-3.0, 1.3), (3.0, 1.3), (3.0, 2.6), (-3.0, 2.6)])), fill=255)
+        f.polygon(P(rot([(-0.75, 2.6), (0.75, 2.6), (0.75, 4.9), (-0.75, 4.9)])), fill=255)
+        px, py = rot([(0, 5.6)])[0]
+        f.ellipse(P([(px - 1.2, py - 1.2), (px + 1.2, py + 1.2)]), fill=255)
+        l.line(P(rot([(0, 0.6), (0, -5.0)])), fill=255, width=max(1, round(0.55 * s)))
+    elif kind == "armour":
+        # a breastplate with shoulders and a neck notch
+        f.polygon(P([(1.0, 2.6), (4.6, 1.2), (6.5, 3.2), (8.4, 1.2), (12.0, 2.6), (12.0, 5.4), (10.2, 6.2), (10.2, 11.2),
+                     (6.5, 12.4), (2.8, 11.2), (2.8, 6.2), (1.0, 5.4)]), fill=255)
+        l.line(P([(6.5, 4.4), (6.5, 11.6)]), fill=255, width=max(1, round(0.55 * s)))
+        l.line(P([(3.4, 8.2), (9.6, 8.2)]), fill=255, width=max(1, round(0.55 * s)))
+    elif kind == "crossbow":
+        # a bow across the top of a stock, with a bolt's head
+        f.line(P([(0.8, 6.2), (2.6, 3.6), (6.5, 2.4), (10.4, 3.6), (12.2, 6.2)]), fill=255, width=round(1.7 * s), joint="curve")
+        rect(f, 5.6, 2.0, 7.4, 12.4)
+        f.polygon(P([(6.5, 0.2), (8.2, 2.4), (4.8, 2.4)]), fill=255)
+        f.line(P([(1.0, 6.4), (6.5, 8.6), (12.0, 6.4)]), fill=255, width=max(1, round(0.75 * s)))
+        f.polygon(P([(5.6, 9.6), (7.4, 9.6), (8.6, 12.4), (6.0, 12.4)]), fill=255)
+    elif kind == "robotics":
+        # a cog with eight teeth and a hole
+        cx = cy = 6.5
+        f.ellipse(P([(cx - 4.4, cy - 4.4), (cx + 4.4, cy + 4.4)]), fill=255)
+        for t in range(8):
+            ang = t * math.pi / 4
+            pts = []
+            for dx, dy in [(-1.05, 3.6), (1.05, 3.6), (0.85, 6.2), (-0.85, 6.2)]:
+                pts.append((cx + dx * math.cos(ang) - dy * math.sin(ang), cy + dx * math.sin(ang) + dy * math.cos(ang)))
+            f.polygon(P(pts), fill=255)
+        f.ellipse(P([(cx - 1.9, cy - 1.9), (cx + 1.9, cy + 1.9)]), fill=0)
+    elif kind == "building":
+        # a house: roof, walls and a door
+        f.polygon(P([(0.3, 6.6), (6.5, 0.6), (12.7, 6.6)]), fill=255)
+        rect(f, 2.4, 6.0, 10.6, 12.4)
+        rect(f, 5.4, 8.4, 7.6, 12.4, 0)
+    elif kind == "item":
+        # a crate with a lid line
+        rect(f, 1.6, 2.2, 11.4, 12.0)
+        l.line(P([(1.6, 5.0), (11.4, 5.0)]), fill=255, width=max(1, round(0.7 * s)))
+        l.line(P([(5.2, 6.6), (7.8, 6.6)]), fill=255, width=max(1, round(0.7 * s)))
+    else:
+        raise ValueError(kind)
+    rim = fill.filter(ImageFilter.MaxFilter(2 * s + 1))
+    return fill.reduce(k), lines.reduce(k), rim.reduce(k)
+
+
+def draw_kind(d: int, kind: str) -> Canvas:
+    """A blueprint kind icon: a dark rim, a white silhouette (the tint gives it the kind's colour) and dark inner lines."""
+    w = KIND_SIZE * d
+    c = Canvas(w, w)
+    fill, lines, rim = kind_masks(kind, d)
+    c.paint_mask(rim, DARK, 0.85)
+    c.paint_mask(fill, 1.0, 1.0)
+    inner = Image.composite(lines, Image.new("L", lines.size, 0), fill)   # lines only inside the silhouette
+    c.paint_mask(inner, INK + 0.12, 0.9)
+    return c
+
+
 # ---------------------------------------------------------------- packing and output
 
 def build(font: Path):
@@ -375,6 +456,8 @@ def build(font: Path):
         for i, g in enumerate(CHIP_GLYPHS):
             tri = g == "!"
             sprites.append(("Chips", i, d, draw_chip(d, g, font, triangle=tri), 0, TRIANGLE_W if tri else CHIP_SIZE, TRIANGLE_H if tri else CHIP_SIZE))
+        for i, kind in enumerate(KIND_NAMES):
+            sprites.append(("Kinds", i, d, draw_kind(d, kind), 0, KIND_SIZE, KIND_SIZE))
         for k in range(1, 6):
             sprites.append(("Overflow", k - 1, d, draw_chip(d, f"+{k}", font, OVERFLOW_WIDTH, cap=5.8), 0, OVERFLOW_WIDTH, CHIP_SIZE))
     for s in sprites:
@@ -433,7 +516,7 @@ def write_png(image: Image.Image, path: Path):
 
 
 def write_cs(sprites, places, atlas: Image.Image, digest: str, path: Path):
-    groups = ["Outline", "Corners", "Gems", "Matte", "Glow", "SquareGlow", "Rise", "Diagonal", "Pips", "Chips", "Overflow"]
+    groups = ["Outline", "Corners", "Gems", "Matte", "Glow", "SquareGlow", "Rise", "Diagonal", "Pips", "Chips", "Overflow", "Kinds"]
     lines = [
         "// <auto-generated> by tools/make_atlas.py from its sprite specs. Do not edit: run the script, which writes this file",
         "// and ItemMarkers_Atlas.png together.</auto-generated>",

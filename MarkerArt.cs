@@ -27,6 +27,15 @@ static class MarkerArt
     public static readonly string[] OutlineNames = [FullOutline, CornersOutline, ClassicOutline, None];
     public static readonly string[] MarkNames = [StarsMark, NumberMark, None];
     public static readonly string[] PaletteNames = [KenshiPalette, RpgPalette, TooltipPalette, ContrastPalette];
+    public const string KindsIconAndFrame = "Icon and frame", KindsIcon = "Icon only", KindsOff = "Off";
+    public static readonly string[] KindNames = [KindsIconAndFrame, KindsIcon, KindsOff];
+
+    /// <summary>
+    /// Blueprint kind colours, in the overlay's BlueprintKind order: weapon, armour, crossbow, robotics, building, other items. Each kind also has
+    /// its own icon shape, so the colour is never the only clue.
+    /// </summary>
+    public static readonly Vector4[] KindColours = [Hex("#ff6450"), Hex("#a8d8ff"), Hex("#c890ff"), Hex("#3fe0c8"), Hex("#9ee060"), Hex("#e8dcc0")];
+    static readonly string[] KindControlNames = ["kind-weapon", "kind-armour", "kind-crossbow", "kind-robotics", "kind-building", "kind-item"];
 
     /// <summary>
     /// One colour per grade 0..5. Kenshi: the tooltip's hue order (grey, bone, teal, green, gold) muted toward the game's rust-and-bone interface, with an
@@ -182,6 +191,36 @@ static class MarkerArt
                 side = Math.Min(side, bottom - (badge.Bounds.Y + badge.Bounds.Height));
         if (side < 5) return;
         NumberBox(over, new(x, bottom - side, side, side), visible, side, rank, colour, look);
+    }
+
+    // ------------------------------------------------------------------ blueprint kinds
+
+    /// <summary>
+    /// A blueprint's kind: its icon in the bottom-right corner and, with <paramref name="frame"/>, a square frame round the cell in the kind's colour
+    /// (drawn over the item: the game's blueprint picture covers the whole cell, so a background would not show). The icon shrinks to stay clear of
+    /// the status badges and is left out below 6 pixels.
+    /// </summary>
+    public static void AddKind(List<UiControl> over, UiRect cell, UiRect? clip, float uiScale, int kind, MarkerLook look, bool frame, List<UiControl> badges)
+    {
+        if (!look.AtlasReady || (uint)kind >= (uint)KindColours.Length) return;
+        float scale = SafeScale(uiScale);
+        var box = Snap(cell);
+        if (box.Width < 6 || box.Height < 6) return;
+        var visible = VisibleClip(cell, clip);
+        var tint = KindColours[kind];
+        if (frame) over.Add(Sprite("kind-frame", box, Atlas.Outline[FrameDensity(scale)][1], tint, look.Alpha, scale, visible, nineSlice: true));
+        var logical = Atlas.Kinds[0][kind];
+        float pad = MathF.Round(Math.Min(Math.Max(1, 2 * scale), Math.Min(box.Width, box.Height) * 0.08f));
+        float unit = Math.Min(scale * look.Size / 14f * 1.2f, Math.Min(box.Width, box.Height) * 0.58f / logical.LogicalHeight);
+        float right = box.X + box.Width - pad, bottom = box.Y + box.Height - pad;
+        float side = MathF.Round(logical.LogicalHeight * unit);
+        foreach (var badge in badges)
+            if (right - side < badge.Bounds.X + badge.Bounds.Width && right > badge.Bounds.X)
+                side = Math.Min(side, MathF.Floor(bottom - (badge.Bounds.Y + badge.Bounds.Height) - 1));
+        if (side < 6) return;
+        unit = side / logical.LogicalHeight;
+        var sprite = Atlas.Kinds[SpriteDensity(unit)][kind];
+        over.Add(Sprite(KindControlNames[kind], new(right - side, bottom - side, side, side), sprite, tint, look.Alpha, unit, visible, nineSlice: false));
     }
 
     // ------------------------------------------------------------------ statuses

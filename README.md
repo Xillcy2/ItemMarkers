@@ -1,6 +1,6 @@
-# Item Markers for Meitou (4.1.0)
+# Item Markers for Meitou (4.2.0)
 
-A read-only C# code mod for **the newest Meitou** (built and tested on 0.30.2 and 0.30.3-nightly.20261215, net11.0, mod API 9; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0).
+A read-only C# code mod for **the newest Meitou** (built and tested on 0.30.3-nightly.20261215, checks also pass on 0.30.2; net11.0, mod API 9; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0). Blueprints show what they teach (since 4.2.0).
 What players see and every setting: `README.txt`. Design and checks: `Kenshi Modding/MeitouClient Notes/item-markers-v4/spec.md`.
 
 ## How it works
@@ -9,7 +9,7 @@ What players see and every setting: `README.txt`. Design and checks: `Kenshi Mod
   containers, furnaces, benches). It inserts background marks after the cell's own background and the others after its icon.
 - The item comes from the tooltip entry the game stored for that cell **in the same call**. Two storage windows reuse the same cell names, so
   never read that entry later. `GameAccess.cs` holds every private game member used, compiled once. A missing one turns the mod off with one log line.
-- `ItemMarkerOverlay.cs` decides what to mark, `MarkerArt.cs` lays out the pictures and `RecordTypes.cs` reads type names in grade profiles.
+- `ItemMarkerOverlay.cs` decides what to mark (a blueprint's kind: the most numerous kind its research unlocks, read once at start), `MarkerArt.cs` lays out the pictures and `RecordTypes.cs` reads type names in grade profiles.
 - `WarmUp` runs the marking once while the game loads. Without it, the first item window paused for about 40 ms.
 - **Keep for NUE:** the private method `AfterAddItemCell(object, List<UiControl>, string, UiRect, UiRect?)` and the control name prefix
   `ItemMarkers:item-markers:`. NUE finds both by name, and adds our marks after its icons. `KeepOrder` then moves the backgrounds back under them.

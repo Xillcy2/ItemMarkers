@@ -15,7 +15,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>ItemMarkers</AssemblyName>
     <RootNamespace>ItemMarkers</RootNamespace>
-    <Version>4.1.0</Version>
+    <Version>4.2.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <GameDir Condition="'$(GameDir)' == '' and '$(MEITOU_GAME_DIR)' != ''">$(MEITOU_GAME_DIR)</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">$(LOCALAPPDATA)\Meitou\versions\0.30.3-nightly.20261215</GameDir>

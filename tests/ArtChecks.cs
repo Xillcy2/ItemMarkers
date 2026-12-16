@@ -35,6 +35,7 @@ static class ArtChecks
         BadgesWithMarks();
         Palettes();
         Fallback();
+        Kinds();
         return checks;
     }
 
@@ -105,12 +106,12 @@ static class ArtChecks
         {
             ("Outline", Atlas.Outline, 6), ("Corners", Atlas.Corners, 6), ("Gems", Atlas.Gems, 1), ("Matte", Atlas.Matte, 4), ("Glow", Atlas.Glow, 6),
             ("SquareGlow", Atlas.SquareGlow, 4), ("Rise", Atlas.Rise, 6), ("Diagonal", Atlas.Diagonal, 6), ("Pips", Atlas.Pips, 5), ("Chips", Atlas.Chips, 6),
-            ("Overflow", Atlas.Overflow, 5),
+            ("Overflow", Atlas.Overflow, 5), ("Kinds", Atlas.Kinds, 6),
         };
         var seen = new List<AtlasSprite>();
         foreach (var (name, byDensity, count) in groups)
         {
-            bool ramp = name is "Rise" or "Diagonal", plate = !ramp && name is not ("Pips" or "Chips" or "Overflow");
+            bool ramp = name is "Rise" or "Diagonal", plate = !ramp && name is not ("Pips" or "Chips" or "Overflow" or "Kinds");
             float[] densities = plate ? [2f / 3, 1, 2] : ramp ? [1] : [1, 2];
             Check(byDensity.Length == densities.Length && byDensity.All(set => set.Length == count), $"{name}: {count} sprites at every density");
             for (int di = 0; di < densities.Length; di++)
@@ -565,5 +566,66 @@ static class ArtChecks
                         "the fallback is the flat border with its number at the top");
                     Check(over.Any(c => c.Name == "badge-status-codes"), "the fallback still shows statuses");
                 }
+    }
+
+    // ------------------------------------------------------------------ blueprint kinds
+
+    static void Kinds()
+    {
+        // Every kind's icon has its own silhouette: two icons drawn without colour differ by at least an eighth of the box.
+        for (int d = 0; d < 2; d++)
+            for (int a = 0; a < 6; a++)
+                for (int b = a + 1; b < 6; b++)
+                {
+                    var sa = Atlas.Kinds[d][a]; var sb = Atlas.Kinds[d][b];
+                    int differ = 0;
+                    for (int y = 0; y < sa.Height; y++)
+                        for (int x = 0; x < sa.Width; x++)
+                            if ((A(sa.X + x, sa.Y + y) > 128 && G(sa.X + x, sa.Y + y) > 128) != (A(sb.X + x, sb.Y + y) > 128 && G(sb.X + x, sb.Y + y) > 128)) differ++;
+                    Check(differ >= sa.Width * sa.Height / 8, $"kind icons {a} and {b} at density {d} differ by only {differ} pixels");
+                }
+        for (int a = 0; a < 6; a++)
+            for (int b = a + 1; b < 6; b++)
+                Check(Vector4.Distance(MarkerArt.KindColours[a], MarkerArt.KindColours[b]) > 0.2f, $"kind colours {a} and {b} are apart");
+
+        // The icon sits in the bottom-right corner, inside the cell, clear of the status badges, at every size and scale.
+        foreach (float scale in (float[])[2f / 3, 1, 4f / 3, 2])
+            foreach (var (w, h) in ((float, float)[])[(25, 25), (50, 50), (75, 50), (30, 60), (12, 12), (8, 8), (175, 25)])
+                foreach (int size in (int[])[8, 14, 24])
+                    for (int kind = 0; kind < 6; kind++)
+                        foreach (bool withBadge in (bool[])[false, true])
+                            foreach (bool colour in (bool[])[false, true])
+                            {
+                                var cell = new UiRect(100.25f, 40.5f, w * scale, h * scale);
+                                var look = Default with { MarkerSize = size };
+                                var badges = new List<UiControl>();
+                                if (withBadge)
+                                {
+                                    Span<bool> active = stackalloc bool[6];
+                                    active[2] = true;
+                                    MarkerArt.AddStatuses(badges, cell, null, scale, active, [0, 1, 2, 3, 4, 5], look);
+                                }
+                                var over = new List<UiControl>();
+                                MarkerArt.AddKind(over, cell, null, scale, kind, look, colour, badges);
+                                var frames = over.Where(c => c.Name == "kind-frame").ToList();
+                                over.RemoveAll(c => c.Name == "kind-frame");
+                                string what = $"(kind {kind}, {w}x{h} at {scale}, size {size}, badge {withBadge}, colour {colour})";
+                                Check(over.Count <= 1 && frames.Count == (colour && cell.Width >= 6 && cell.Height >= 6 ? 1 : 0), $"one icon and one frame at most {what}");
+                                foreach (var c in over.Concat(frames)) One(c, cell, null, look, what);
+                                foreach (var icon in over)
+                                {
+                                    Check(icon.Bounds.Width == icon.Bounds.Height && icon.Bounds.Width >= 6, $"the icon is square and can be seen {what}");
+                                    Check(icon.Properties["Colour"].StartsWith(FormattableString.Invariant($"{MarkerArt.KindColours[kind].X:0.###} "), StringComparison.Ordinal), $"the icon has its kind's colour {what}");
+                                    var snapped = MarkerArt.Snap(cell);
+                                    Check(icon.Bounds.X + icon.Bounds.Width > snapped.X + snapped.Width * 0.5f && icon.Bounds.Y + icon.Bounds.Height > snapped.Y + snapped.Height * 0.5f, $"the icon sits bottom right {what}");
+                                    foreach (var badge in badges) Check(!Overlap(icon.Bounds, badge.Bounds), $"the icon covers {badge.Name} {what}");
+                                }
+                                if (w >= 25 && h >= 25 && size >= 14 && !withBadge) Check(over.Count == 1, $"a normal blueprint cell shows its icon {what}");
+                            }
+        var none = new List<UiControl>();
+        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 0, Default with { AtlasReady = false }, true, []);
+        Check(none.Count == 0, "no kind icon without a usable atlas");
+        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 9, Default, true, []);
+        Check(none.Count == 0, "an unknown kind draws nothing");
     }
 }

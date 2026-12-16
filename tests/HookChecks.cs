@@ -89,7 +89,11 @@ static class HookChecks
         Add(FcsRecordType.Armour, "no-coverage");
         Add(FcsRecordType.Faction, "faction");
         Add(FcsRecordType.Item, "blueprint-look");
-        Add(FcsRecordType.Research, "research");
+        var research = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "research", Name = "research" };
+        research.References["enable armour"] = [new FcsReference("test-coat", 0, 0, 0), new FcsReference("no-coverage", 0, 0, 0)];
+        research.References["enable weapon type"] = [new FcsReference("blade", 0, 0, 0)];
+        file.Records.Add(research);
+        Add(FcsRecordType.Research, "research-upgrade");
         Add(FcsRecordType.Item, "maker");
         foreach (string map in (string[])["map-one", "map-both", "map-lost"])
         {
@@ -270,6 +274,16 @@ static class HookChecks
         settings.Blueprint = false;
         Check(!Decorated(Blueprint("research", "research"), "research").Contains("status-K"), "Learned blueprints off");
         settings.Blueprint = true;
+        var kinds = Decorated(Blueprint("research", "research"));
+        Check(kinds.SequenceEqual(["kind-frame", "kind-armour"]), $"a blueprint shows what it teaches (two armours beat one weapon): {string.Join(", ", kinds)}");
+        Check(Decorated(Blueprint("research", "research"), "research").SequenceEqual(["kind-frame", "kind-armour", "status-K"]), "a known blueprint keeps its K");
+        Check(Decorated(Blueprint("research-upgrade", "research-upgrade")).Count == 0, "a research that unlocks nothing gets no kind");
+        Check(!Decorated(Blueprint("research", "other")).Any(n => n.Contains("kind-")), "an item that is not a blueprint gets no kind");
+        settings.BlueprintKinds = MarkerArt.KindsIcon;
+        Check(Decorated(Blueprint("research", "research")).SequenceEqual(["kind-armour"]), "Icon only: no frame");
+        settings.BlueprintKinds = MarkerArt.KindsOff;
+        Check(Decorated(Blueprint("research", "research")).Count == 0, "Blueprint kinds off");
+        settings.BlueprintKinds = MarkerArt.KindsIconAndFrame;
 
         bool Known(string map, params TownKnowledge[] discovered)
         {
@@ -373,7 +387,7 @@ static class HookChecks
         var defaults = new Dictionary<string, string>
         {
             ["Enabled"] = "true", ["Storage"] = "true", ["Rarity"] = "true", ["Background"] = "Rising light", ["Outline"] = "Full", ["GradeMark"] = "Stars",
-            ["Palette"] = "Kenshi", ["MinimumGrade"] = "2", ["Stolen"] = "true", ["FactionUniform"] = "true", ["Blueprint"] = "true", ["MapsKnown"] = "true",
+            ["Palette"] = "Kenshi", ["MinimumGrade"] = "2", ["Stolen"] = "true", ["FactionUniform"] = "true", ["Blueprint"] = "true", ["BlueprintKinds"] = "Icon and frame", ["MapsKnown"] = "true",
             ["TradeState"] = "true", ["MarkerSize"] = "14", ["Opacity"] = "100",
         };
         Check(group.Settings.Select(s => s.Key).SequenceEqual(defaults.Keys), $"the settings: {string.Join(", ", group.Settings.Select(s => s.Key))}");
@@ -384,6 +398,9 @@ static class HookChecks
         {
             ["Background"] = MarkerArt.BackgroundNames, ["Outline"] = MarkerArt.OutlineNames, ["GradeMark"] = MarkerArt.MarkNames, ["Palette"] = MarkerArt.PaletteNames,
         };
+        Check(Setting("BlueprintKinds").Options.SequenceEqual(MarkerArt.KindNames), "Blueprint kinds: the page offers its three choices");
+        foreach (string name in MarkerArt.KindNames) Check((bool)load.Invoke(Setting("BlueprintKinds"), [name])!, $"Blueprint kinds takes {name}");
+        load.Invoke(Setting("BlueprintKinds"), [MarkerArt.KindsIconAndFrame]);
         foreach (var (key, names) in choices)
         {
             Check(Setting(key).Options.SequenceEqual(names), $"{key}: the page offers {string.Join(", ", Setting(key).Options)}");
