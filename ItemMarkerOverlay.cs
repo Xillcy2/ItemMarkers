@@ -86,8 +86,7 @@ sealed class ItemMarkerOverlay
             MarkerArt.AddGrade(marks.Under, marks.Over, context.Bounds, context.Clip, context.UiScale, grade.Rank, grade.Colour, look, context.ChargeBar, badges);
         if (runtimeType == FcsRecordType.Blueprint && settings.BlueprintKinds != MarkerArt.KindsOff
             && blueprintKinds.TryGetValue(item.Company, out var kind))
-            MarkerArt.AddKind(marks.Over, context.Bounds, context.Clip, context.UiScale, (int)kind, look,
-                settings.BlueprintKinds == MarkerArt.KindsIconAndFrame, badges);
+            MarkerArt.AddKind(marks.Over, context.Bounds, context.Clip, context.UiScale, (int)kind, look, settings.BlueprintKinds, badges);
         marks.Over.AddRange(badges);
     }
 
@@ -99,25 +98,79 @@ sealed class ItemMarkerOverlay
     {
         var kinds = new Dictionary<string, BlueprintKind>(StringComparer.Ordinal);
         foreach (var research in data.OfType(FcsRecordType.Research))
-            if (KindOf(research.ReferenceCount) is { } kind) kinds[research.StringId] = kind;
+            if (KindOf(research.ReferenceCount) is { } kind)
+                kinds[research.StringId] = kind switch
+                {
+                    BlueprintKind.Building => BuildingKind(BuildingFields
+                        .SelectMany(research.GetReferences).Select(r => data.Find(r.TargetStringId)?.GetString("building category") ?? "")),
+                    BlueprintKind.Item => SupplyKind(research.GetReferences("enable item")
+                        .Select(r => data.Find(r.TargetStringId) is { } item ? item.GetInt("item function") : -1)),
+                    _ => kind,
+                };
         return kinds;
+    }
+
+    /// <summary>
+    /// A building research's kind, by the game's own build-menu categories of what it unlocks (the most common wins, ties go to the earlier kind):
+    /// homes, furniture and tents; walls and defences; power and lights; farming and food; mining; workshops (crafting, storage, training, tech).
+    /// An unknown category counts for nothing; with none known it is a building.
+    /// </summary>
+    internal static BlueprintKind BuildingKind(IEnumerable<string> categories)
+    {
+        Span<int> totals = stackalloc int[KindCount];
+        foreach (string category in categories)
+            if (BuildingCategories.TryGetValue(category, out var kind)) totals[(int)kind]++;
+        return Most(totals, BlueprintKind.Building);
+    }
+
+    static readonly string[] BuildingFields = ["enable buildings", "improve buildings"];
+
+    internal static readonly IReadOnlyDictionary<string, BlueprintKind> BuildingCategories = new Dictionary<string, BlueprintKind>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["BUILDINGS"] = BlueprintKind.Building, ["INTERIOR"] = BlueprintKind.Building, ["CAMPING"] = BlueprintKind.Building,
+        ["WALLS"] = BlueprintKind.Defence, ["DEFENCE"] = BlueprintKind.Defence,
+        ["POWER"] = BlueprintKind.Power, ["LIGHTS"] = BlueprintKind.Power,
+        ["FARMING"] = BlueprintKind.Farming, ["FOOD"] = BlueprintKind.Farming,
+        ["MINING"] = BlueprintKind.Mining,
+        ["CRAFTING"] = BlueprintKind.Workshop, ["STORAGE"] = BlueprintKind.Workshop, ["TRAINING"] = BlueprintKind.Workshop, ["TECH"] = BlueprintKind.Workshop,
+    };
+
+    /// <summary>
+    /// An item research's kind, by the item function of what it unlocks: medicine (first aid kits, splints, robotics repair kits), food, ammunition;
+    /// anything else (parts, materials) stays a crate. The most common wins, ties go to the earlier kind.
+    /// </summary>
+    internal static BlueprintKind SupplyKind(IEnumerable<int> functions)
+    {
+        Span<int> totals = stackalloc int[KindCount];
+        foreach (int function in functions)
+            totals[(int)(function switch { 1 or 2 or 12 => BlueprintKind.Medicine, 3 => BlueprintKind.Food, 16 => BlueprintKind.Ammo, _ => BlueprintKind.Item })]++;
+        return Most(totals, BlueprintKind.Item);
+    }
+
+    static BlueprintKind Most(ReadOnlySpan<int> totals, BlueprintKind none)
+    {
+        int best = -1;
+        for (int k = 0; k < totals.Length; k++)
+            if (totals[k] > 0 && (best < 0 || totals[k] > totals[best])) best = k;
+        return best < 0 ? none : (BlueprintKind)best;
     }
 
     /// <summary>The fields of a RESEARCH record that unlock things, and the kind each one counts toward.</summary>
     internal static readonly (string Field, BlueprintKind Kind)[] UnlockFields =
     [
         ("enable weapon type", BlueprintKind.Weapon), ("enable weapon model", BlueprintKind.Weapon),
-        ("enable armour", BlueprintKind.Armour), ("enable backpack", BlueprintKind.Armour),
+        ("enable armour", BlueprintKind.Armour),
         ("enable crossbow", BlueprintKind.Crossbow),
         ("enable robotics", BlueprintKind.Robotics),
         ("enable buildings", BlueprintKind.Building), ("improve buildings", BlueprintKind.Building),
         ("enable item", BlueprintKind.Item),
+        ("enable backpack", BlueprintKind.Backpack),
     ];
 
     /// <summary>A research's kind from <paramref name="count"/>, its number of references in a field; null when it unlocks nothing.</summary>
     internal static BlueprintKind? KindOf(Func<string, int> count)
     {
-        Span<int> totals = stackalloc int[6];
+        Span<int> totals = stackalloc int[BaseKindCount];
         foreach (var (field, kind) in UnlockFields) totals[(int)kind] += Math.Max(0, count(field));
         int best = -1;
         for (int k = 0; k < totals.Length; k++)
@@ -281,8 +334,13 @@ sealed class ItemMarkerOverlay
     static bool FiniteRect(UiRect r) => float.IsFinite(r.X) && float.IsFinite(r.Y) && float.IsFinite(r.Width) && float.IsFinite(r.Height);
 
     enum StatusKind { Stolen, Uniform, Blueprint, Map, BuyBack, SellBack }
-    /// <summary>What a blueprint teaches; the order of the atlas's Kinds sprites and <see cref="MarkerArt.KindColours"/>.</summary>
-    internal enum BlueprintKind { Weapon, Armour, Crossbow, Robotics, Building, Item }
+    /// <summary>
+    /// What a blueprint teaches; the order of the atlas's Kinds sprites and <see cref="MarkerArt.KindFamily"/>. The first seven come from the research's
+    /// unlock fields (backpacks are their own kind: the game sells them on the crossbows' yellow paper, and a backpack is not armour); buildings and
+    /// items are then split by what they unlock (<see cref="BuildingKind"/>, <see cref="SupplyKind"/>). Item is the parts crate, Building the home.
+    /// </summary>
+    internal enum BlueprintKind { Weapon, Armour, Crossbow, Robotics, Building, Item, Backpack, Defence, Power, Farming, Mining, Workshop, Medicine, Food, Ammo }
+    internal const int BaseKindCount = (int)BlueprintKind.Backpack + 1, KindCount = (int)BlueprintKind.Ammo + 1;
     readonly record struct Grade(int Rank, Vector4 Colour);
 
     internal sealed class GradeProfile

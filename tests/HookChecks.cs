@@ -93,6 +93,37 @@ static class HookChecks
         research.References["enable armour"] = [new FcsReference("test-coat", 0, 0, 0), new FcsReference("no-coverage", 0, 0, 0)];
         research.References["enable weapon type"] = [new FcsReference("blade", 0, 0, 0)];
         file.Records.Add(research);
+        // the game's own blueprint of one backpack (GameDatabase.AddGearBlueprints: "<id>.TECH.1", on the yellow gear paper), and a research that
+        // teaches as many armours as backpacks
+        var pack = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "test-pack.TECH.1", Name = "Test pack" };
+        pack.References["enable backpack"] = [new FcsReference("test-pack", 0, 0, 0)];
+        file.Records.Add(pack);
+        var mixed = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "research-mixed", Name = "research-mixed" };
+        mixed.References["enable armour"] = [new FcsReference("test-coat", 0, 0, 0)];
+        mixed.References["enable backpack"] = [new FcsReference("test-pack", 0, 0, 0)];
+        file.Records.Add(mixed);
+        // buildings and items are split by what they unlock: the game's build-menu category and the item function
+        foreach (var (id, category) in ((string, string)[])[("wall-a", "WALLS"), ("turret-b", "DEFENCE"), ("bed-c", "INTERIOR"), ("odd-d", "SOMETHING NEW")])
+        {
+            var building = new FcsRecord { RecordType = FcsRecordType.Building, StringId = id, Name = id };
+            building.Strings["building category"] = category;
+            file.Records.Add(building);
+        }
+        var walls = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "research-walls", Name = "research-walls" };
+        walls.References["enable buildings"] = [new FcsReference("wall-a", 0, 0, 0), new FcsReference("turret-b", 0, 0, 0), new FcsReference("bed-c", 0, 0, 0)];
+        file.Records.Add(walls);
+        var odd = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "research-odd", Name = "research-odd" };
+        odd.References["enable buildings"] = [new FcsReference("odd-d", 0, 0, 0), new FcsReference("missing-building", 0, 0, 0)];
+        file.Records.Add(odd);
+        foreach (var (id, function) in ((string, int)[])[("rice", 3), ("bun", 3), ("splint", 2)])
+        {
+            var item = new FcsRecord { RecordType = FcsRecordType.Item, StringId = id, Name = id };
+            item.Ints["item function"] = function;
+            file.Records.Add(item);
+        }
+        var cooking = new FcsRecord { RecordType = FcsRecordType.Research, StringId = "research-cooking", Name = "research-cooking" };
+        cooking.References["enable item"] = [new FcsReference("rice", 0, 0, 0), new FcsReference("bun", 0, 0, 0), new FcsReference("splint", 0, 0, 0)];
+        file.Records.Add(cooking);
         Add(FcsRecordType.Research, "research-upgrade");
         Add(FcsRecordType.Item, "maker");
         foreach (string map in (string[])["map-one", "map-both", "map-lost"])
@@ -275,9 +306,17 @@ static class HookChecks
         Check(!Decorated(Blueprint("research", "research"), "research").Contains("status-K"), "Learned blueprints off");
         settings.Blueprint = true;
         var kinds = Decorated(Blueprint("research", "research"));
-        Check(kinds.SequenceEqual(["kind-frame", "kind-armour"]), $"a blueprint shows what it teaches (two armours beat one weapon): {string.Join(", ", kinds)}");
+        Check(kinds.SequenceEqual(["kind-frame", "kind-armour"]), $"a blueprint shows what it teaches (two armours beat one weapon), with a frame by default: {string.Join(", ", kinds)}");
         Check(Decorated(Blueprint("research", "research"), "research").SequenceEqual(["kind-frame", "kind-armour", "status-K"]), "a known blueprint keeps its K");
         Check(Decorated(Blueprint("research-upgrade", "research-upgrade")).Count == 0, "a research that unlocks nothing gets no kind");
+        Check(Decorated(Blueprint("test-pack.TECH.1", "test-pack.TECH.1")).SequenceEqual(["kind-frame", "kind-backpack"]),
+            $"a backpack's blueprint shows a backpack, not armour: {string.Join(", ", Decorated(Blueprint("test-pack.TECH.1", "test-pack.TECH.1")))}");
+        Check(Decorated(Blueprint("research-mixed", "research-mixed")).SequenceEqual(["kind-frame", "kind-armour"]), "a tie between armour and backpacks goes to armour");
+        Check(Decorated(Blueprint("research-walls", "research-walls")).Contains("kind-defence"), "walls and a turret beat one bed: defence");
+        Check(Decorated(Blueprint("research-odd", "research-odd")).Contains("kind-building"), "an unknown or missing building category is a plain building");
+        Check(Decorated(Blueprint("research-cooking", "research-cooking")).Contains("kind-food"), "two foods beat one splint: food");
+        settings.BlueprintKinds = "Something old";
+        Check(Decorated(Blueprint("research", "research")).SequenceEqual(["kind-frame", "kind-armour"]), "an unknown choice draws the default, icon and frame");
         Check(!Decorated(Blueprint("research", "other")).Any(n => n.Contains("kind-")), "an item that is not a blueprint gets no kind");
         settings.BlueprintKinds = MarkerArt.KindsIcon;
         Check(Decorated(Blueprint("research", "research")).SequenceEqual(["kind-armour"]), "Icon only: no frame");

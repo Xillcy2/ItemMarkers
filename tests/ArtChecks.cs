@@ -106,7 +106,7 @@ static class ArtChecks
         {
             ("Outline", Atlas.Outline, 6), ("Corners", Atlas.Corners, 6), ("Gems", Atlas.Gems, 1), ("Matte", Atlas.Matte, 4), ("Glow", Atlas.Glow, 6),
             ("SquareGlow", Atlas.SquareGlow, 4), ("Rise", Atlas.Rise, 6), ("Diagonal", Atlas.Diagonal, 6), ("Pips", Atlas.Pips, 5), ("Chips", Atlas.Chips, 6),
-            ("Overflow", Atlas.Overflow, 5), ("Kinds", Atlas.Kinds, 6),
+            ("Overflow", Atlas.Overflow, 5), ("Kinds", Atlas.Kinds, MarkerArt.KindFamily.Length),
         };
         var seen = new List<AtlasSprite>();
         foreach (var (name, byDensity, count) in groups)
@@ -573,9 +573,13 @@ static class ArtChecks
     static void Kinds()
     {
         // Every kind's icon has its own silhouette: two icons drawn without colour differ by at least an eighth of the box.
+        int kinds = MarkerArt.KindFamily.Length, families = MarkerArt.FamilyNames.Length;
+        Check(kinds == 15 && Atlas.Kinds.All(set => set.Length == kinds) && MarkerArt.KindControlNames.Length == kinds, $"fifteen kinds, each with an icon at both densities ({kinds})");
+        Check(families == 6 && MarkerArt.FamilyBright.Length == families
+            && MarkerArt.KindFamily.All(f => f >= 0 && f < families) && Enumerable.Range(0, families).All(f => MarkerArt.KindFamily.Contains(f)), "six families, every one used");
         for (int d = 0; d < 2; d++)
-            for (int a = 0; a < 6; a++)
-                for (int b = a + 1; b < 6; b++)
+            for (int a = 0; a < kinds; a++)
+                for (int b = a + 1; b < kinds; b++)
                 {
                     var sa = Atlas.Kinds[d][a]; var sb = Atlas.Kinds[d][b];
                     int differ = 0;
@@ -584,17 +588,28 @@ static class ArtChecks
                             if ((A(sa.X + x, sa.Y + y) > 128 && G(sa.X + x, sa.Y + y) > 128) != (A(sb.X + x, sb.Y + y) > 128 && G(sb.X + x, sb.Y + y) > 128)) differ++;
                     Check(differ >= sa.Width * sa.Height / 8, $"kind icons {a} and {b} at density {d} differ by only {differ} pixels");
                 }
-        for (int a = 0; a < 6; a++)
-            for (int b = a + 1; b < 6; b++)
-                Check(Vector4.Distance(MarkerArt.KindColours[a], MarkerArt.KindColours[b]) > 0.2f, $"kind colours {a} and {b} are apart");
+        // Families are told apart by colour, pairwise apart.
+        for (int a = 0; a < families; a++)
+            for (int b = a + 1; b < families; b++)
+                Check(Vector4.Distance(MarkerArt.FamilyBright[a], MarkerArt.FamilyBright[b]) > 0.2f, $"family colours {a} and {b} are apart");
+        Vector4 blue = new(62 / 255f, 78 / 255f, 125 / 255f, 1), green = new(87 / 255f, 100 / 255f, 67 / 255f, 1), yellow = new(172 / 255f, 158 / 255f, 12 / 255f, 1);
+        // On the game's own paper (Icon and frame, Icon only) each family's bright colour stands out on every paper it is sold on, and the families keep
+        // the game's meaning: armour is the only green, supplies (the game's blue paper) the only blue-family paper.
+        var papers = new Vector4[][] { [blue], [green, blue], [yellow, blue], [blue], [blue], [blue] };
+        for (int f = 0; f < families; f++)
+            foreach (var paper in papers[f])
+                Check(Vector3.Distance(Rgb(MarkerArt.FamilyBright[f]), Rgb(paper)) > 0.5f, $"family colour {f} stands out on its paper {paper}");
+        Check(Hue(MarkerArt.FamilyBright[1]) is > 90 and < 150, "armour is green, like its paper");
+        for (int f = 0; f < families; f++)
+            if (f != 1) Check(Hue(MarkerArt.FamilyBright[f]) is < 75 or > 165, $"family {f} is not green");
 
         // The icon sits in the bottom-right corner, inside the cell, clear of the status badges, at every size and scale.
         foreach (float scale in (float[])[2f / 3, 1, 4f / 3, 2])
             foreach (var (w, h) in ((float, float)[])[(25, 25), (50, 50), (75, 50), (30, 60), (12, 12), (8, 8), (175, 25)])
                 foreach (int size in (int[])[8, 14, 24])
-                    for (int kind = 0; kind < 6; kind++)
+                    for (int kind = 0; kind < kinds; kind++)
                         foreach (bool withBadge in (bool[])[false, true])
-                            foreach (bool colour in (bool[])[false, true])
+                            foreach (string mode in MarkerArt.KindNames)
                             {
                                 var cell = new UiRect(100.25f, 40.5f, w * scale, h * scale);
                                 var look = Default with { MarkerSize = size };
@@ -606,26 +621,56 @@ static class ArtChecks
                                     MarkerArt.AddStatuses(badges, cell, null, scale, active, [0, 1, 2, 3, 4, 5], look);
                                 }
                                 var over = new List<UiControl>();
-                                MarkerArt.AddKind(over, cell, null, scale, kind, look, colour, badges);
+                                MarkerArt.AddKind(over, cell, null, scale, kind, look, mode, badges);
+                                bool off = mode == MarkerArt.KindsOff, big = cell.Width >= 6 && cell.Height >= 6;
                                 var frames = over.Where(c => c.Name == "kind-frame").ToList();
                                 over.RemoveAll(c => c.Name == "kind-frame");
-                                string what = $"(kind {kind}, {w}x{h} at {scale}, size {size}, badge {withBadge}, colour {colour})";
-                                Check(over.Count <= 1 && frames.Count == (colour && cell.Width >= 6 && cell.Height >= 6 ? 1 : 0), $"one icon and one frame at most {what}");
+                                string what = $"(kind {kind}, {w}x{h} at {scale}, size {size}, badge {withBadge}, {mode})";
+                                Check(over.Count <= (off ? 0 : 1), $"one icon at most {what}");
+                                Check(frames.Count == (big && mode == MarkerArt.KindsIconAndFrame ? 1 : 0), $"a frame only with Icon and frame {what}");
                                 foreach (var c in over.Concat(frames)) One(c, cell, null, look, what);
+                                foreach (var fr in frames) Check(fr.Properties["Colour"] == over.FirstOrDefault()?.Properties["Colour"] || over.Count == 0, $"frame and icon share the family colour {what}");
+                                var expected = MarkerArt.KindColour(kind);
                                 foreach (var icon in over)
                                 {
                                     Check(icon.Bounds.Width == icon.Bounds.Height && icon.Bounds.Width >= 6, $"the icon is square and can be seen {what}");
-                                    Check(icon.Properties["Colour"].StartsWith(FormattableString.Invariant($"{MarkerArt.KindColours[kind].X:0.###} "), StringComparison.Ordinal), $"the icon has its kind's colour {what}");
+                                    Check(icon.Properties["Colour"].StartsWith(FormattableString.Invariant($"{expected.X:0.###} {expected.Y:0.###} "), StringComparison.Ordinal), $"the icon has the right colour {what}");
                                     var snapped = MarkerArt.Snap(cell);
                                     Check(icon.Bounds.X + icon.Bounds.Width > snapped.X + snapped.Width * 0.5f && icon.Bounds.Y + icon.Bounds.Height > snapped.Y + snapped.Height * 0.5f, $"the icon sits bottom right {what}");
                                     foreach (var badge in badges) Check(!Overlap(icon.Bounds, badge.Bounds), $"the icon covers {badge.Name} {what}");
                                 }
-                                if (w >= 25 && h >= 25 && size >= 14 && !withBadge) Check(over.Count == 1, $"a normal blueprint cell shows its icon {what}");
+                                if (w >= 25 && h >= 25 && size >= 14 && !withBadge && !off) Check(over.Count == 1, $"a normal blueprint cell shows its icon {what}");
                             }
+        var order = new List<UiControl>();
+        MarkerArt.AddKind(order, new UiRect(0, 0, 50, 50), null, 1, 0, Default, MarkerArt.KindsIconAndFrame, []);
+        Check(order.Select(c => c.Name).SequenceEqual(["kind-frame", "kind-weapon"]), "frame, then icon");
         var none = new List<UiControl>();
-        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 0, Default with { AtlasReady = false }, true, []);
+        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 0, Default with { AtlasReady = false }, MarkerArt.KindsIconAndFrame, []);
         Check(none.Count == 0, "no kind icon without a usable atlas");
-        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 9, Default, true, []);
+        MarkerArt.AddKind(none, new UiRect(0, 0, 50, 50), null, 1, 99, Default, MarkerArt.KindsIconAndFrame, []);
         Check(none.Count == 0, "an unknown kind draws nothing");
+    }
+
+    static Vector3 Rgb(Vector4 c) => new(c.X, c.Y, c.Z);
+
+    /// <summary>WCAG contrast ratio of two sRGB colours.</summary>
+    static float Contrast(Vector3 a, Vector3 b)
+    {
+        static float L(Vector3 c)
+        {
+            static float Lin(float v) => v <= 0.03928f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
+            return 0.2126f * Lin(c.X) + 0.7152f * Lin(c.Y) + 0.0722f * Lin(c.Z);
+        }
+        float la = L(a), lb = L(b);
+        return (MathF.Max(la, lb) + 0.05f) / (MathF.Min(la, lb) + 0.05f);
+    }
+
+    /// <summary>Hue in degrees (0 red, 120 green, 240 blue).</summary>
+    static float Hue(Vector4 c)
+    {
+        float max = MathF.Max(c.X, MathF.Max(c.Y, c.Z)), min = MathF.Min(c.X, MathF.Min(c.Y, c.Z)), span = max - min;
+        if (span <= 0) return 0;
+        float h = max == c.X ? (c.Y - c.Z) / span % 6 : max == c.Y ? (c.Z - c.X) / span + 2 : (c.X - c.Y) / span + 4;
+        return (h * 60 + 360) % 360;
     }
 }

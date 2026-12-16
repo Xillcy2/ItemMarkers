@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Item Markers: a code mod for Meitou (code-mod API 9). One DLL for the newest Meitou, built with the .NET 11 SDK
+    Item Markers: a code mod for Meitou (code-mod API 10). One DLL for the newest Meitou, built with the .NET 11 SDK
     (MeitouMods/_sdk/dotnet11/dotnet.exe). The game supplies its own DLLs (Private false).
 
       dotnet build -c Release                       against the default game folder below
@@ -15,10 +15,10 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>ItemMarkers</AssemblyName>
     <RootNamespace>ItemMarkers</RootNamespace>
-    <Version>4.2.0</Version>
+    <Version>4.3.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <GameDir Condition="'$(GameDir)' == '' and '$(MEITOU_GAME_DIR)' != ''">$(MEITOU_GAME_DIR)</GameDir>
-    <GameDir Condition="'$(GameDir)' == ''">$(LOCALAPPDATA)\Meitou\versions\0.30.3-nightly.20261215</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(LOCALAPPDATA)\Meitou\versions\0.32.0</GameDir>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;tools/**;**/bin/**;**/obj/**;**/dist/**</DefaultItemExcludes>
     <AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles>
   </PropertyGroup>

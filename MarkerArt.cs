@@ -31,11 +31,23 @@ static class MarkerArt
     public static readonly string[] KindNames = [KindsIconAndFrame, KindsIcon, KindsOff];
 
     /// <summary>
-    /// Blueprint kind colours, in the overlay's BlueprintKind order: weapon, armour, crossbow, robotics, building, other items. Each kind also has
-    /// its own icon shape, so the colour is never the only clue.
+    /// Blueprint families, by colour: weapons, armour, gear (crossbows and backpacks), robotics, buildings, supplies. Green, yellow and blue keep the
+    /// game's own meaning (it prints armour blueprints on green paper, crossbows and backpacks on yellow, everything else on blue), so supplies, the
+    /// rest, stay pale. Each family's colour is drawn as the frame and icon over the game's own paper, so a blueprint still looks like a blueprint,
+    /// and is chosen to stand out on that paper.
     /// </summary>
-    public static readonly Vector4[] KindColours = [Hex("#ff6450"), Hex("#a8d8ff"), Hex("#c890ff"), Hex("#3fe0c8"), Hex("#9ee060"), Hex("#e8dcc0")];
-    static readonly string[] KindControlNames = ["kind-weapon", "kind-armour", "kind-crossbow", "kind-robotics", "kind-building", "kind-item"];
+    public static readonly string[] FamilyNames = ["weapons", "armour", "gear", "robotics", "buildings", "supplies"];
+    public static readonly Vector4[] FamilyBright = [Hex("#ff6450"), Hex("#9cf58a"), Hex("#a8d8ff"), Hex("#3fe0c8"), Hex("#ffb347"), Hex("#e8dcc0")];
+
+    /// <summary>
+    /// Each kind's family, in the overlay's BlueprintKind order: weapon, armour, crossbow, robotics, building (homes, furniture, tents), parts, backpack,
+    /// defence, power, farming, mining, workshop, medicine, food, ammo. Each kind has its own icon shape.
+    /// </summary>
+    public static readonly int[] KindFamily = [0, 1, 2, 3, 4, 5, 2, 4, 4, 4, 4, 4, 5, 5, 5];
+    public static readonly string[] KindControlNames = ["kind-weapon", "kind-armour", "kind-crossbow", "kind-robotics", "kind-building", "kind-item", "kind-backpack",
+        "kind-defence", "kind-power", "kind-farming", "kind-mining", "kind-workshop", "kind-medicine", "kind-food", "kind-ammo"];
+    /// <summary>A kind's bright colour (its family's), as drawn on the game's own paper.</summary>
+    public static Vector4 KindColour(int kind) => FamilyBright[KindFamily[kind]];
 
     /// <summary>
     /// One colour per grade 0..5. Kenshi: the tooltip's hue order (grey, bone, teal, green, gold) muted toward the game's rust-and-bone interface, with an
@@ -196,19 +208,24 @@ static class MarkerArt
     // ------------------------------------------------------------------ blueprint kinds
 
     /// <summary>
-    /// A blueprint's kind: its icon in the bottom-right corner and, with <paramref name="frame"/>, a square frame round the cell in the kind's colour
-    /// (drawn over the item: the game's blueprint picture covers the whole cell, so a background would not show). The icon shrinks to stay clear of
-    /// the status badges and is left out below 6 pixels.
+    /// A blueprint's kind: its icon in the bottom-right corner. <paramref name="mode"/> is a <see cref="KindNames"/> choice. Icon and frame draws a frame
+    /// and the icon in the family's colour over the game's paper (an earlier test that covered the paper in the colour hid the blueprint drawing);
+    /// Icon only draws just the icon. Everything is drawn over
+    /// the item: the game's blueprint picture covers the whole cell, so a background would not show. The icon shrinks to stay clear of the status
+    /// badges and is left out below 6 pixels.
     /// </summary>
-    public static void AddKind(List<UiControl> over, UiRect cell, UiRect? clip, float uiScale, int kind, MarkerLook look, bool frame, List<UiControl> badges)
+    public static void AddKind(List<UiControl> over, UiRect cell, UiRect? clip, float uiScale, int kind, MarkerLook look, string mode, List<UiControl> badges)
     {
-        if (!look.AtlasReady || (uint)kind >= (uint)KindColours.Length) return;
+        if (!look.AtlasReady || (uint)kind >= (uint)KindFamily.Length || mode == KindsOff) return;
+        if (Array.IndexOf(KindNames, mode) < 0) mode = KindsIconAndFrame;
         float scale = SafeScale(uiScale);
         var box = Snap(cell);
         if (box.Width < 6 || box.Height < 6) return;
         var visible = VisibleClip(cell, clip);
-        var tint = KindColours[kind];
-        if (frame) over.Add(Sprite("kind-frame", box, Atlas.Outline[FrameDensity(scale)][1], tint, look.Alpha, scale, visible, nineSlice: true));
+        int family = KindFamily[kind];
+        var tint = FamilyBright[family];
+        if (mode == KindsIconAndFrame)
+            over.Add(Sprite("kind-frame", box, Atlas.Outline[FrameDensity(scale)][1], tint, look.Alpha, scale, visible, nineSlice: true));
         var logical = Atlas.Kinds[0][kind];
         float pad = MathF.Round(Math.Min(Math.Max(1, 2 * scale), Math.Min(box.Width, box.Height) * 0.08f));
         float unit = Math.Min(scale * look.Size / 14f * 1.2f, Math.Min(box.Width, box.Height) * 0.58f / logical.LogicalHeight);

@@ -66,13 +66,23 @@ Check(!ItemMarkerOverlay.AllSitesDiscovered([0, 3], allKnown), "out-of-range map
 static Func<string, int> Refs(params (string Field, int Count)[] counts) => f => counts.Where(c => c.Field == f).Sum(c => c.Count);
 Check(ItemMarkerOverlay.KindOf(Refs(("enable weapon type", 3))) == ItemMarkerOverlay.BlueprintKind.Weapon, "a weapon research is a weapon blueprint");
 Check(ItemMarkerOverlay.KindOf(Refs(("enable weapon model", 1), ("enable armour", 2))) == ItemMarkerOverlay.BlueprintKind.Armour, "the most numerous unlock wins");
-Check(ItemMarkerOverlay.KindOf(Refs(("enable backpack", 1))) == ItemMarkerOverlay.BlueprintKind.Armour, "backpacks count as armour");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable backpack", 1))) == ItemMarkerOverlay.BlueprintKind.Backpack, "a backpack is its own kind, not armour");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable backpack", 1), ("enable armour", 1))) == ItemMarkerOverlay.BlueprintKind.Armour, "armour wins a tie with backpacks");
+Check(ItemMarkerOverlay.KindOf(Refs(("enable crossbow", 1), ("enable item", 1))) == ItemMarkerOverlay.BlueprintKind.Crossbow, "crossbow crafting (crossbows and bolts) is a crossbow");
+Check(ItemMarkerOverlay.BuildingKind(["POWER", "LIGHTS", "STORAGE"]) == ItemMarkerOverlay.BlueprintKind.Power, "power and lights are one kind");
+Check(ItemMarkerOverlay.BuildingKind(["MINING", "CRAFTING"]) == ItemMarkerOverlay.BlueprintKind.Mining, "building ties go to the earlier kind");
+Check(ItemMarkerOverlay.BuildingKind(["farming", "FOOD"]) == ItemMarkerOverlay.BlueprintKind.Farming, "categories in any case");
+Check(ItemMarkerOverlay.BuildingKind([]) == ItemMarkerOverlay.BlueprintKind.Building && ItemMarkerOverlay.BuildingKind(["misc", ""]) == ItemMarkerOverlay.BlueprintKind.Building, "no known category: a building");
+Check(ItemMarkerOverlay.SupplyKind([16, 16, 0]) == ItemMarkerOverlay.BlueprintKind.Ammo && ItemMarkerOverlay.SupplyKind([1, 12]) == ItemMarkerOverlay.BlueprintKind.Medicine
+    && ItemMarkerOverlay.SupplyKind([0, -1]) == ItemMarkerOverlay.BlueprintKind.Item && ItemMarkerOverlay.SupplyKind([]) == ItemMarkerOverlay.BlueprintKind.Item, "supplies by item function");
+foreach (var (category, kind) in ItemMarkerOverlay.BuildingCategories)
+    Check(MarkerArt.KindFamily[(int)kind] == 4, $"{category} is a building family kind");
 Check(ItemMarkerOverlay.KindOf(Refs(("enable buildings", 1), ("enable item", 1))) == ItemMarkerOverlay.BlueprintKind.Building, "ties go to the earlier kind");
 Check(ItemMarkerOverlay.KindOf(Refs(("improve buildings", 2))) == ItemMarkerOverlay.BlueprintKind.Building, "building upgrades are buildings");
 Check(ItemMarkerOverlay.KindOf(Refs(("enable robotics", 1))) == ItemMarkerOverlay.BlueprintKind.Robotics, "robotic limbs");
 Check(ItemMarkerOverlay.KindOf(Refs(("enable crossbow", 1))) == ItemMarkerOverlay.BlueprintKind.Crossbow, "crossbows");
 Check(ItemMarkerOverlay.KindOf(Refs()) is null && ItemMarkerOverlay.KindOf(Refs(("requirements", 4))) is null, "a research that unlocks nothing has no kind");
-Check(Enum.GetValues<ItemMarkerOverlay.BlueprintKind>().Length == MarkerArt.KindColours.Length && Atlas.Kinds.All(set => set.Length == MarkerArt.KindColours.Length),
+Check(Enum.GetValues<ItemMarkerOverlay.BlueprintKind>().Length == MarkerArt.KindFamily.Length && Atlas.Kinds.All(set => set.Length == MarkerArt.KindFamily.Length),
     "one colour and one icon per kind");
 
 int artChecks = ArtChecks.Run();

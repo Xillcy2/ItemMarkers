@@ -23,7 +23,7 @@ public sealed class ItemMarkersMod : IMod
         try { theme = ThemeHook.Install(context.Harmony, context.LogError); }
         catch (Exception e) { theme = $"could not patch its item windows ({e.GetBaseException().Message})"; }
         if (theme is not null) context.LogError($"no marks with the Meitou UI theme (the classic theme still has them): {theme}");
-        context.Log("ready: 4.2.0, inventory, loot, trader, storage and machine cells, classic" + (theme is null ? " and Meitou UI themes" : " UI theme only")
+        context.Log("ready: 4.3.0, inventory, loot, trader, storage and machine cells, classic" + (theme is null ? " and Meitou UI themes" : " UI theme only")
             + (atlasProblem is null ? "" : " (plain fallback look)"));
     }
 }
@@ -70,7 +70,7 @@ public sealed class ItemMarkerSettings
     public bool Blueprint { get; set; } = true;
 
     [Setting("Blueprint kinds", SubGroup = Badges, Options = [MarkerArt.KindsIconAndFrame, MarkerArt.KindsIcon, MarkerArt.KindsOff],
-        Hint = "Bottom right of each blueprint: what it teaches. Sword weapons, breastplate armour and backpacks, crossbow, cog robotic limbs, house buildings, crate other items. Each has its own colour too. Icon and frame also draws a frame in that colour round the blueprint, so a row of blueprints is easy to count.")]
+        Hint = "What each blueprint teaches. The colour of the frame and icon is the family: red weapons, green armour, pale blue crossbows and backpacks, teal robotic limbs, orange buildings, cream supplies. The icon is the kind: house, tower, lightning, sprout, pickaxe, anvil for buildings; cross, bowl, bolts, crate for supplies.")]
     public string BlueprintKinds { get; set; } = MarkerArt.KindsIconAndFrame;
 
     [Setting("Known location maps", SubGroup = Badges, Hint = "M badge: you have found every place this map could reveal. Random maps stay unmarked until all of them are found.")]

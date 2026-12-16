@@ -156,7 +156,8 @@ CHIP_SIZE, OVERFLOW_WIDTH = 11, 15
 TRIANGLE_W, TRIANGLE_H = 14, 13   # a triangle covers half its box: drawn larger so it weighs as much as a square badge
 CHIP_GLYPHS = ["!", "U", "K", "M", "B", "S"]   # order = the overlay's StatusKind
 KIND_SIZE = 14     # blueprint kind icons: a silhouette in a 13-pixel box plus its dark rim
-KIND_NAMES = ["weapon", "armour", "crossbow", "robotics", "building", "item"]   # order = the overlay's BlueprintKind
+KIND_NAMES = ["weapon", "armour", "crossbow", "robotics", "building", "item", "backpack",
+              "defence", "power", "farming", "mining", "workshop", "medicine", "food", "ammo"]   # order = the overlay's BlueprintKind
 
 
 def shape_depth(g: int, x: float, y: float, w: float, h: float, c: float) -> float:
@@ -412,6 +413,67 @@ def kind_masks(kind: str, d: int):
         rect(f, 1.6, 2.2, 11.4, 12.0)
         l.line(P([(1.6, 5.0), (11.4, 5.0)]), fill=255, width=max(1, round(0.7 * s)))
         l.line(P([(5.2, 6.6), (7.8, 6.6)]), fill=255, width=max(1, round(0.7 * s)))
+    elif kind == "backpack":
+        # a wide pack with a domed top, a small carry loop, side straps and a front pocket with its flap (a tall loop on a narrow body
+        # reads as a padlock at 720p; a bedroll on top reads as the breastplate)
+        # (the round dome and the heavy straps keep it apart from the crate, which has the same footprint, at 1x)
+        f.rounded_rectangle(P([(1.4, 2.4), (11.6, 12.4)]), radius=4.6 * s, fill=255)
+        rect(f, 1.4, 7.0, 11.6, 12.4)
+        f.rounded_rectangle(P([(4.8, 0.6), (8.2, 2.8)]), radius=1.0 * s, fill=255)
+        rect(f, 5.8, 1.5, 7.2, 2.8, 0)
+        l.rectangle(P([(3.6, 7.2), (9.4, 12.4)]), outline=255, width=max(1, round(0.6 * s)))
+        l.line(P([(3.6, 9.0), (9.4, 9.0)]), fill=255, width=max(1, round(0.6 * s)))
+        l.line(P([(3.0, 3.8), (3.0, 12.4)]), fill=255, width=max(1, round(0.7 * s)))
+        l.line(P([(10.0, 3.8), (10.0, 12.4)]), fill=255, width=max(1, round(0.7 * s)))
+    elif kind == "defence":
+        # a tower with battlements and a gate
+        rect(f, 2.2, 4.2, 10.8, 12.4)
+        for x0 in (1.4, 5.4, 9.4):
+            rect(f, x0, 1.2, x0 + 2.2, 4.6)
+        f.rounded_rectangle(P([(5.3, 8.2), (7.7, 12.6)]), radius=1.2 * s, fill=0)
+        l.line(P([(2.2, 4.4), (10.8, 4.4)]), fill=255, width=max(1, round(0.6 * s)))
+    elif kind == "power":
+        # a lightning bolt
+        f.polygon(P([(8.6, 0.4), (2.4, 7.4), (6.0, 7.4), (4.4, 12.6), (10.6, 5.2), (7.0, 5.2), (9.4, 0.4)]), fill=255)
+    elif kind == "farming":
+        # a sprout: a stem with two broad leaves (an ear of wheat is a blob at 720p)
+        f.line(P([(6.5, 5.0), (6.5, 12.6)]), fill=255, width=round(1.4 * s))
+        f.ellipse(P([(0.6, 1.6), (6.6, 6.6)]), fill=255)
+        f.ellipse(P([(6.4, 0.2), (12.4, 5.2)]), fill=255)
+        l.line(P([(2.0, 2.8), (6.2, 6.0)]), fill=255, width=max(1, round(0.55 * s)))
+        l.line(P([(11.0, 1.4), (6.8, 4.6)]), fill=255, width=max(1, round(0.55 * s)))
+        f.rounded_rectangle(P([(3.0, 10.4), (10.0, 12.6)]), radius=1.0 * s, fill=255)
+    elif kind == "mining":
+        # a pickaxe leaning left (the sword leans right; upright it read as the crossbow at 1x)
+        c, a = 6.5, math.radians(-40)
+
+        def rot(pts):
+            return [(c + x * math.cos(a) - y * math.sin(a), c + x * math.sin(a) + y * math.cos(a)) for x, y in pts]
+        f.line(P(rot([(0, -3.6), (0, 6.4)])), fill=255, width=round(1.5 * s))
+        f.line(P(rot([(-6.0, -2.4), (-3.6, -4.6), (0, -5.6), (3.6, -4.6), (6.0, -2.4)])), fill=255, width=round(1.8 * s), joint="curve")
+        f.polygon(P(rot([(-6.6, -0.8), (-6.4, -3.4), (-4.6, -3.8)])), fill=255)
+        f.polygon(P(rot([(6.6, -0.8), (6.4, -3.4), (4.6, -3.8)])), fill=255)
+    elif kind == "workshop":
+        # an anvil: a face with a horn, a waist and a foot
+        f.polygon(P([(0.4, 3.0), (11.8, 3.0), (11.8, 5.6), (4.0, 5.6), (0.4, 4.0)]), fill=255)
+        rect(f, 4.6, 5.4, 9.4, 8.6)
+        f.polygon(P([(3.0, 12.4), (4.4, 8.4), (9.6, 8.4), (11.0, 12.4)]), fill=255)
+    elif kind == "medicine":
+        # a thick cross
+        rect(f, 4.6, 1.2, 8.4, 11.8)
+        rect(f, 1.2, 4.6, 11.8, 8.4)
+    elif kind == "food":
+        # a bowl heaped with rice
+        f.ellipse(P([(3.0, 2.2), (10.0, 8.6)]), fill=255)
+        f.chord(P([(0.8, 1.6), (12.2, 12.4)]), 0, 180, fill=255)
+        rect(f, 4.6, 11.2, 8.4, 12.6)
+        l.line(P([(1.0, 7.0), (12.0, 7.0)]), fill=255, width=max(1, round(0.6 * s)))
+    elif kind == "ammo":
+        # three crossbow bolts, heads up
+        for x in (3.0, 6.5, 10.0):
+            f.line(P([(x, 3.4), (x, 12.4)]), fill=255, width=round(0.9 * s))
+            f.polygon(P([(x - 1.5, 3.8), (x, 0.4), (x + 1.5, 3.8)]), fill=255)
+            f.polygon(P([(x - 1.4, 12.6), (x - 1.4, 10.0), (x, 11.0), (x + 1.4, 10.0), (x + 1.4, 12.6), (x, 11.8)]), fill=255)
     else:
         raise ValueError(kind)
     rim = fill.filter(ImageFilter.MaxFilter(2 * s + 1))
