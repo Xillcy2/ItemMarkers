@@ -1,6 +1,6 @@
-# Item Markers for Meitou (4.3.1)
+# Item Markers for Meitou (4.3.2)
 
-A read-only C# code mod for **the newest Meitou** (built and tested on 0.33.0; net11.0, mod API 10; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0). Blueprints show what they teach (since 4.2.0).
+A read-only C# code mod for **the newest Meitou** (built and tested on 0.33.0; net11.0; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0). Blueprints show what they teach (since 4.2.0).
 What players see and every setting: `README.txt`. Design and checks: `Kenshi Modding/MeitouClient Notes/item-markers-v4/spec.md`.
 
 ## How it works
@@ -23,6 +23,15 @@ What players see and every setting: `README.txt`. Design and checks: `Kenshi Mod
   controls it does not know. `NueHook.cs` patches it when its assembly loads (it loads after us): its one `name.EndsWith("-icon")` test also
   accepts our prefix, so it draws our marks in list order through the game's `DrawItemIcon`, and a prefix there paints ours with the theme's
   painters (`ThemeHook.PaintOurs`). If NUE changes that method, one log line says so and only NUE's windows lose the marks.
+- **NUE 2.0 layouts (since 4.3.2):** before drawing, NUE lays out each window in a postfix on `ScreenRouter.AddFaithfulContent`
+  (`EquipmentLayout.Dock`). For trade (both sides), loot, storage, animals and the equipment and limb columns it keeps only controls named like
+  the game's cells (`trade-item-`, `machine-item-`, `inventory-item-`), which deleted ours; only the plain inventory grid kept them. `NueHook`
+  adds two postfixes to that method, one before every other mod's (`Priority.First`) and one after (`Priority.Last`): the first notes our marks,
+  the last puts back the ones a layout removed, beside their cell (`NueHook.Restore`). The anchor keeps the cell's old rectangle, so `Follow`
+  then moves them to where NUE put the cell.
+- **Manifest `apiVersion` 9, not 10 (since 4.3.2):** the Meitou launcher 1.26.2 has API 9 as its newest and lists API 10 mods as "Will not load"
+  although the game (0.33.0, API 1 to 10) loads them (MeitouClient issue 2797). The game reads `apiVersion` only for that range check, and
+  `"gameVersion": ">=0.33.0"` still keeps older games out. Set it back to the newest API once a launcher release knows API 10.
 
 ## Art
 

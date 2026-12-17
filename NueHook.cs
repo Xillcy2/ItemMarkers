@@ -11,6 +11,12 @@ namespace ItemMarkers;
 /// draws them in list order (background marks under the icon, the rest over it) through the game's <c>DrawItemIcon</c>, and a prefix on that
 /// method paints ours with the theme's own painters (<see cref="ThemeHook.PaintOurs"/>). NUE loads after us, so it is patched when its
 /// assembly loads.
+/// <para>
+/// Before it draws, NUE lays out each window in a postfix on the game's <c>ScreenRouter.AddFaithfulContent</c> (its <c>EquipmentLayout.Dock</c>),
+/// and for trade (both sides), loot, storage, animals and the equipment and limb columns it keeps only the controls named like the game's cells
+/// (<c>trade-item-</c>, <c>machine-item-</c>, <c>inventory-item-</c>): ours were deleted there. Two more postfixes on that method, one before
+/// every other mod's and one after, note our marks and put back those a layout removed, beside their cell (<see cref="Restore"/>).
+/// </para>
 /// </summary>
 static class NueHook
 {
@@ -18,6 +24,9 @@ static class NueHook
     const BindingFlags Any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     static readonly MethodInfo EndsWith = typeof(string).GetMethod(nameof(string.EndsWith), [typeof(string), typeof(StringComparison)])!;
+
+    /// <summary><c>ScreenRouter.AddFaithfulContent(string id, List&lt;UiControl&gt; controls)</c>: a window's controls, laid out by NUE in its postfix.</summary>
+    internal static readonly MethodInfo? FaithfulContent = AccessTools.TypeByName("Meitou.Game.Ui.ScreenRouter")?.GetMethod("AddFaithfulContent", Any);
 
     /// <summary>The hidden control <see cref="ItemCellHook.Insert"/> adds to a marked cell while NUE 2 is hooked: the cell's rectangle before NUE moves it.</summary>
     internal const string AnchorName = "cell";
@@ -48,10 +57,115 @@ static class NueHook
         try
         {
             string? problem = Patch(a);
-            if (problem is null) log("NUE 2 found: marks are drawn in its inventory, trade and storage windows");
-            else logError($"no marks in NUE's own inventory windows: {problem}");
+            if (problem is not null) { logError($"no marks in NUE's own inventory windows: {problem}"); return; }
+            string? keep = KeepThroughLayout(harmony!, FaithfulContent);
+            if (keep is null) log("NUE 2 found: marks are drawn in its inventory, trade, loot and storage windows");
+            else logError($"NUE 2 found, but its trade, loot and storage windows lose their marks: {keep}");
         }
         catch (Exception e) { logError($"no marks in NUE's own inventory windows: could not patch NUE ({e.GetBaseException().Message})"); }
+    }
+
+    /// <summary>The two postfixes around other mods' layout of a window (NUE's among them) on <paramref name="target"/>; null when applied.</summary>
+    internal static string? KeepThroughLayout(Harmony h, MethodInfo? target)
+    {
+        if (target is null) return "this Meitou has no ScreenRouter.AddFaithfulContent";
+        var p = target.GetParameters();
+        if (p.Length != 2 || p[1].Name != "controls" || p[1].ParameterType != typeof(List<UiControl>))
+            return "ScreenRouter.AddFaithfulContent takes other parameters (the game changed; Item Markers needs an update)";
+        h.Patch(target, postfix: new HarmonyMethod(typeof(NueHook), nameof(Remember)) { priority = Priority.First });
+        h.Patch(target, postfix: new HarmonyMethod(typeof(NueHook), nameof(PutBack)) { priority = Priority.Last });
+        return null;
+    }
+
+    /// <summary>The window lists being laid out (window thread only), each with our marks as they were before other mods' layout. Rarely more than one.</summary>
+    [ThreadStatic] static List<(List<UiControl> Window, List<UiControl> Marks)>? noted;
+
+    /// <summary>Runs before every other mod's postfix (Harmony postfix, first). Parameter names match the game's.</summary>
+    static void Remember(List<UiControl> controls)
+    {
+        var list = noted ??= [];
+        for (int i = list.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(list[i].Window, controls)) list.RemoveAt(i);
+        if (!Active) return;
+        List<UiControl>? ours = null;
+        for (int i = 0; i < controls.Count; i++)
+            if (ThemeHook.Ours(controls[i])) (ours ??= []).Add(controls[i]);
+        if (ours is null) return;
+        if (list.Count >= 8) list.Clear();   // never grows: an entry is left behind only when the game's method threw after ours
+        list.Add((controls, ours));
+    }
+
+    /// <summary>Runs after every other mod's postfix (Harmony postfix, last): our marks a layout removed go back beside their cell.</summary>
+    static void PutBack(List<UiControl> controls)
+    {
+        var list = noted;
+        if (list is null) return;
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (!ReferenceEquals(list[i].Window, controls)) continue;
+            var marks = list[i].Marks;
+            list.RemoveAt(i);
+            try { Restore(controls, marks); }
+            catch (Exception e) { logError($"marks in NUE's windows may be missing this frame ({e.GetBaseException().Message})"); }
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Puts our <paramref name="marks"/> (in their original order) that are no longer in <paramref name="controls"/> back as
+    /// <see cref="ItemCellHook.Insert"/> placed them: the anchor and the marks under the icon right after the cell's background, the others right
+    /// after its icon. A cell whose background a layout removed gets nothing back (it is not drawn); a cell that still has any of its marks is
+    /// left as it is. The anchor keeps the cell's old rectangle, so <see cref="Follow"/> moves the marks to where the layout put the cell.
+    /// </summary>
+    internal static void Restore(List<UiControl> controls, IReadOnlyList<UiControl> marks)
+    {
+        int still = 0;
+        for (int i = 0; i < controls.Count; i++)
+            if (ThemeHook.Ours(controls[i])) still++;
+        if (still >= marks.Count) return;   // nothing removed: the usual case, no allocation
+        HashSet<string>? kept = null;
+        if (still > 0)
+            for (int i = 0; i < controls.Count; i++)
+                if (ThemeHook.Ours(controls[i]) && Cell(controls[i].Name) is { } cell) (kept ??= []).Add(cell);
+        int from = 0;
+        while (from < marks.Count)
+        {
+            string? cell = Cell(marks[from].Name);
+            int end = from + 1;
+            while (end < marks.Count && Cell(marks[end].Name) == cell) end++;
+            if (cell is not null && kept?.Contains(cell) != true && LastIndex(controls, cell + "-background") is var bg and >= 0)
+            {
+                int at = bg + 1;
+                for (int k = from; k < end; k++)
+                    if (!Over(marks[k], cell)) controls.Insert(at++, marks[k]);
+                int icon = IndexFrom(controls, cell + "-icon", at);
+                at = icon >= 0 ? icon + 1 : at;
+                for (int k = from; k < end; k++)
+                    if (Over(marks[k], cell)) controls.Insert(at++, marks[k]);
+            }
+            from = end;
+        }
+    }
+
+    /// <summary>A mark drawn over the icon: neither the anchor nor a mark whose own name starts with <see cref="ItemCellHook.UnderName"/>.</summary>
+    static bool Over(UiControl mark, string cell)
+    {
+        string own = mark.Name[(ItemCellHook.NamePrefix.Length + cell.Length + 1)..];
+        return own != AnchorName && !own.StartsWith(ItemCellHook.UnderName, StringComparison.Ordinal);
+    }
+
+    static int LastIndex(List<UiControl> controls, string name)
+    {
+        for (int i = controls.Count - 1; i >= 0; i--)
+            if (controls[i].Name == name) return i;
+        return -1;
+    }
+
+    static int IndexFrom(List<UiControl> controls, string name, int start)
+    {
+        for (int i = start; i < controls.Count; i++)
+            if (controls[i].Name == name) return i;
+        return -1;
     }
 
     static string? Patch(Assembly nue)

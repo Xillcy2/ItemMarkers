@@ -1,4 +1,4 @@
-ITEM MARKERS FOR MEITOU (4.3.1)
+ITEM MARKERS FOR MEITOU (4.3.2)
 
 A C# mod inspired by Item Markers (QoL) by LEOPARD. It contains none of that mod's code or art.
 
@@ -35,7 +35,8 @@ GOOD TO KNOW
 - Maps that can reveal random places stay unmarked until you have found every place they could reveal.
 - An item being dragged is not marked.
 - Without ItemMarkers_Atlas.png, or with the wrong version of it, the mod draws plain frames instead.
-- Works with NUE (Native UI Enhancement), including NUE 2.0.
+- Works with NUE (Native UI Enhancement), including NUE 2.0: marks show in its inventory, trade, loot and storage windows (trade, loot and storage since 4.3.2).
+- The Meitou launcher 1.26.2 may list code mods made for the newest game as "Will not load" when they load fine. Since 4.3.2 this mod is not listed that way.
 - Grade profiles go in the grades folder beside ItemMarkers.dll and are read when the game starts. The example is turned off: rename a copy to .json and replace its example ids. Bad files are skipped.
 
 Source files are included in this package.

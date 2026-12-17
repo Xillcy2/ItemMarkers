@@ -100,6 +100,97 @@ static class HookChecks
         Check(moved[0].Bounds == new UiRect(500, 300, 20, 20) && moved[3].Bounds == new UiRect(500, 300, 20, 20), "the game's controls are unchanged");
         IReadOnlyList<UiControl> still = [C(cell + "-background", new(100, 100, 40, 40)), C(ours + NueHook.AnchorName, new(100, 100, 40, 40)), C(ours + "x", new(1, 2, 3, 4))];
         Check(ReferenceEquals(NueHook.Follow(still), still), "nothing moved: the same list");
+        Check(logged.Any(l => l.Contains("trade, loot and storage", StringComparison.Ordinal)), $"NUE's layouts keep our marks: {string.Join(" | ", logged)}");
+        Check(Harmony.GetPatchInfo(NueHook.FaithfulContent!) is { } f && f.Postfixes.Count == 2
+            && f.Postfixes.Any(x => x.PatchMethod.Name == "Remember" && x.priority == Priority.First)
+            && f.Postfixes.Any(x => x.PatchMethod.Name == "PutBack" && x.priority == Priority.Last), "ScreenRouter.AddFaithfulContent has our first and last postfixes");
+        NueLayout(harmony, nue);
+    }
+
+    /// <summary>A window as the game builds it and then hands to NUE: <c>AddFaithfulContent(id, controls)</c>'s parameters.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Window(string id, List<UiControl> controls) { if (id.Length < 0) controls.Clear(); }
+
+    static Func<UiControl, bool> nueStockFilter = null!;
+
+    /// <summary>NUE's own trade-stock layout as a postfix with its default priority, applied after ours as NUE loads after us: its real filter
+    /// (taken from its DLL), then its grid moving the game's cells.</summary>
+    static void NueLike(List<UiControl> controls)
+    {
+        controls.RemoveAll(c => nueStockFilter(c));
+        for (int i = 0; i < controls.Count; i++)
+            if (controls[i].Name.StartsWith("trade-item-", StringComparison.Ordinal))
+                controls[i] = controls[i] with { Bounds = new(controls[i].Bounds.X + 1000, controls[i].Bounds.Y + 500, controls[i].Bounds.Width, controls[i].Bounds.Height), Clip = new UiRect(900, 400, 400, 400) };
+    }
+
+    /// <summary>
+    /// NUE 2.0's trade stock grid (<c>EquipmentLayout.StockGrid</c>) keeps only controls named <c>trade-item-</c>: the real filter deletes our marks.
+    /// With our two postfixes around a layout, every mark comes back in its place in the list, and then follows its moved cell.
+    /// </summary>
+    static void NueLayout(Harmony harmony, Assembly nue)
+    {
+        var layout = nue.GetType("Nue.Unified.EquipmentLayout");
+        var lambda = layout?.GetNestedTypes(Any).SelectMany(t => t.GetMethods(Any)).SingleOrDefault(m => m.Name.Contains("<StockGrid>", StringComparison.Ordinal)
+            && m.ReturnType == typeof(bool) && m.GetParameters() is [{ ParameterType: var t }] && t == typeof(UiControl));
+        Check(lambda is not null, "NUE 2.0's stock grid filter found in its DLL");
+        object? closure = lambda!.IsStatic ? null : Activator.CreateInstance(lambda.DeclaringType!);
+        if (closure is not null && lambda.DeclaringType!.GetField("machine", Any) is { } machine) machine.SetValue(closure, null);   // a trader, not a storage machine
+        nueStockFilter = c => (bool)lambda.Invoke(closure, [c])!;
+
+        UiControl C(string name, UiRect r, string type = "ImageBox") => new(name, type, r, "", "", "", true, new Dictionary<string, string>(), default);
+        string cell = "trade-item-4", ours = ItemCellHook.NamePrefix + cell + ":";
+        var area = new UiRect(10, 20, 64, 64);
+        List<UiControl> built = [C("trader", new(0, 0, 800, 600), "Window"), C("trade-item-3-background", new(80, 20, 64, 64)), C("trade-item-3-icon", new(80, 20, 64, 64)),
+            C(cell + "-background", area)];
+        var marks = new CellMarks();
+        marks.Under.Add(C(ItemCellHook.UnderName + "grade-background", area));
+        marks.Over.Add(C("grade-outline", area));
+        marks.Over.Add(C("grade-stars", new(12, 70, 30, 10)));
+        built.Add(C(cell + "-icon", area));
+        built.Add(C(cell + "-charge", new(10, 80, 64, 4), "Widget"));
+        ItemCellHook.Insert(built, cell, null, marks);
+        string[] before = [.. built.Select(c => c.Name)];
+        Check(before.SequenceEqual(["trader", "trade-item-3-background", "trade-item-3-icon", cell + "-background", ours + NueHook.AnchorName,
+            ours + "under-grade-background", cell + "-icon", ours + "grade-outline", ours + "grade-stars", cell + "-charge"]), $"marks inserted with an anchor: {string.Join(", ", before)}");
+        Check(nueStockFilter(built[5]) && nueStockFilter(built[4]) && !nueStockFilter(built[3]) && !nueStockFilter(built[0]),
+            "NUE's real stock filter deletes our marks and keeps the game's cells (the 4.3.1 bug)");
+
+        // Without our postfixes the layout leaves no mark; with them, every mark is back where Insert put it.
+        var target = AccessTools.Method(typeof(HookChecks), nameof(Window));
+        var bare = new List<UiControl>(built);
+        var nueOnly = new Harmony("itemmarkers.check.nue");
+        nueOnly.Patch(target, postfix: new HarmonyMethod(typeof(HookChecks), nameof(NueLike)));
+        try
+        {
+            Window("trader", bare);
+            Check(!bare.Any(ThemeHook.Ours), "the layout alone deletes every mark");
+            Check(NueHook.KeepThroughLayout(harmony, target) is null, "our two postfixes applied");
+            nueOnly.Unpatch(target, HarmonyPatchType.Postfix, "itemmarkers.check.nue");
+            nueOnly.Patch(target, postfix: new HarmonyMethod(typeof(HookChecks), nameof(NueLike)));   // applied after ours, as NUE is
+            var kept = new List<UiControl>(built);
+            Window("trader", kept);
+            string[] after = [.. kept.Select(c => c.Name)];
+            Check(after.SequenceEqual(before), $"every mark back in its place after the layout: {string.Join(", ", after)}");
+            var drawn = NueHook.Follow(kept);
+            var outline = drawn.Single(c => c.Name == ours + "grade-outline");
+            var stars = drawn.Single(c => c.Name == ours + "grade-stars");
+            Check(outline.Bounds == new UiRect(1010, 520, 64, 64) && outline.Clip == new UiRect(900, 400, 400, 400), $"the outline follows the moved cell: {outline.Bounds}");
+            Check(stars.Bounds == new UiRect(1012, 570, 30, 10), $"the stars follow the moved cell: {stars.Bounds}");
+            var again = new List<UiControl>(built);
+            Window("trader", again);
+            Check(again.Count == kept.Count, "the next frame gives the same list (nothing left over from the last)");
+            var untouched = new List<UiControl> { C("trader", new(0, 0, 800, 600), "Window"), C(cell + "-background", area), C(ours + NueHook.AnchorName, area) };
+            NueHook.Restore(untouched, [untouched[2]]);
+            Check(untouched.Count == 3, "a list that kept its marks is left alone");
+            var gone = new List<UiControl> { C("trader", new(0, 0, 800, 600), "Window") };
+            NueHook.Restore(gone, [.. built.Where(ThemeHook.Ours)]);
+            Check(gone.Count == 1, "a cell the layout removed gets no marks back");
+        }
+        finally
+        {
+            nueOnly.UnpatchAll("itemmarkers.check.nue");
+            harmony.Unpatch(target, HarmonyPatchType.Postfix, harmony.Id);
+        }
     }
 
     // ------------------------------------------------------------------ set-up

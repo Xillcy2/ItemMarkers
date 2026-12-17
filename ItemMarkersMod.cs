@@ -28,7 +28,7 @@ public sealed class ItemMarkersMod : IMod
             try { NueHook.Install(context.Harmony, message => context.Log(message), context.LogError); }
             catch (Exception e) { context.LogError($"no marks in NUE's own inventory windows ({e.GetBaseException().Message})"); }
         }
-        context.Log("ready: 4.3.1, inventory, loot, trader, storage and machine cells, classic" + (theme is null ? " and Meitou UI themes" : " UI theme only")
+        context.Log("ready: 4.3.2, inventory, loot, trader, storage and machine cells, classic" + (theme is null ? " and Meitou UI themes" : " UI theme only")
             + (atlasProblem is null ? "" : " (plain fallback look)"));
     }
 }
