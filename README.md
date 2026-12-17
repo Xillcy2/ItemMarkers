@@ -1,6 +1,6 @@
-# Item Markers for Meitou (4.3.0)
+# Item Markers for Meitou (4.3.1)
 
-A read-only C# code mod for **the newest Meitou** (built and tested on 0.32.0; net11.0, mod API 10; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0). Blueprints show what they teach (since 4.2.0).
+A read-only C# code mod for **the newest Meitou** (built and tested on 0.33.0; net11.0, mod API 10; older versions are not supported). Markers show with both UI themes, the classic one and Meitou's own (since 4.1.0). Blueprints show what they teach (since 4.2.0).
 What players see and every setting: `README.txt`. Design and checks: `Kenshi Modding/MeitouClient Notes/item-markers-v4/spec.md`.
 
 ## How it works
@@ -18,7 +18,11 @@ What players see and every setting: `README.txt`. Design and checks: `Kenshi Mod
   the whole paper in the family colour stopped looking like a blueprint (owner review), so the game's paper always shows.
 - `WarmUp` runs the marking once while the game loads. Without it, the first item window paused for about 40 ms.
 - **Keep for NUE:** the private method `AfterAddItemCell(object, List<UiControl>, string, UiRect, UiRect?)` and the control name prefix
-  `ItemMarkers:item-markers:`. NUE finds both by name, and adds our marks after its icons. `KeepOrder` then moves the backgrounds back under them.
+  `ItemMarkers:item-markers:`. NUE 1.x finds both by name, and adds our marks after its icons. `KeepOrder` then moves the backgrounds back under them.
+- **NUE 2.0 (since 4.3.1):** NUE draws the inventory, trade and storage windows itself (`Nue.Unified.NativeInventory.PaintCells`) and skips
+  controls it does not know. `NueHook.cs` patches it when its assembly loads (it loads after us): its one `name.EndsWith("-icon")` test also
+  accepts our prefix, so it draws our marks in list order through the game's `DrawItemIcon`, and a prefix there paints ours with the theme's
+  painters (`ThemeHook.PaintOurs`). If NUE changes that method, one log line says so and only NUE's windows lose the marks.
 
 ## Art
 

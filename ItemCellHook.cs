@@ -112,6 +112,9 @@ static class ItemCellHook
             foreach (var c in marks.Over) controls.Add(Named(c));
             return;
         }
+        if (NueHook.Active)
+            controls.Insert(++at, new UiControl(prefix + NueHook.AnchorName, "Widget", controls[at - 1].Bounds, "", "", "", false, NueHook.NoProperties, default)
+                { Pickable = false, Clip = controls[at - 1].Clip });
         at++;
         foreach (var c in marks.Under) controls.Insert(at++, Named(c));
         if (at < controls.Count && controls[at].Name == name + Icon) at++;

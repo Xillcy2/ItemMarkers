@@ -1,10 +1,10 @@
-ITEM MARKERS FOR MEITOU (4.3.0)
+ITEM MARKERS FOR MEITOU (4.3.1)
 
 A C# mod inspired by Item Markers (QoL) by LEOPARD. It contains none of that mod's code or art.
 
 REQUIREMENTS
 
-It needs the newest Meitou with code mods allowed (built and tested on 0.32.0). Older versions are not supported. Markers show with both UI themes, the classic one and Meitou's own. It does not work in original Kenshi or RE_Kenshi. If a later Meitou changes how item cells are drawn, the mod turns itself off with one line in the log until it is updated.
+It needs the newest Meitou with code mods allowed (built and tested on 0.33.0). Older versions are not supported. Markers show with both UI themes, the classic one and Meitou's own. It does not work in original Kenshi or RE_Kenshi. If a later Meitou changes how item cells are drawn, the mod turns itself off with one line in the log until it is updated.
 
 WHAT IT SHOWS
 
@@ -35,7 +35,7 @@ GOOD TO KNOW
 - Maps that can reveal random places stay unmarked until you have found every place they could reveal.
 - An item being dragged is not marked.
 - Without ItemMarkers_Atlas.png, or with the wrong version of it, the mod draws plain frames instead.
-- Works with NUE (Native UI Enhancement).
+- Works with NUE (Native UI Enhancement), including NUE 2.0.
 - Grade profiles go in the grades folder beside ItemMarkers.dll and are read when the game starts. The example is turned off: rename a copy to .json and replace its example ids. Bad files are skipped.
 
 Source files are included in this package.

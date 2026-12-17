@@ -58,6 +58,7 @@ static class HookChecks
             Nue();
             Settings();
             AfterAnError();
+            Nue2(harmony);   // last: once NUE 2 is hooked, marked cells also carry an anchor
         }
         finally { harmony.UnpatchAll("itemmarkers.check"); }
         Check(errors.Count == 1, $"one line for the error made on purpose, the hook reported: {string.Join(" | ", errors)}");
@@ -73,6 +74,32 @@ static class HookChecks
         Check(ThemeHook.IsIcon(Control("inventory-item-3-icon", "ImageBox")), "the game's icon is still an icon");
         Check(!ThemeHook.IsIcon(Control("inventory-item-3-label", "ImageBox")), "another game image is still skipped as before");
         Check(!ThemeHook.IsIcon(Control("inventory-item-3-icon", "Widget")), "the game's rule for non-images is unchanged");
+    }
+
+    /// <summary>NUE 2.0 paints item windows itself: our patch must apply to the real NUE DLL (its one "-icon" test) and to DrawItemIcon.</summary>
+    static void Nue2(Harmony harmony)
+    {
+        string dll = Environment.GetEnvironmentVariable("NUE_DLL") ?? @"E:\SteamLibrary\steamapps\common\Kenshi\mods\NUE (Native UI Enhancement)\Nue.Unified.dll";
+        if (!File.Exists(dll)) { Console.WriteLine($"NUE 2 check skipped: no {dll}"); return; }
+        var logged = new List<string>();
+        NueHook.Install(harmony, logged.Add, errors.Add);
+        var nue = System.Reflection.Assembly.LoadFrom(dll);
+        Check(logged.Any(l => l.StartsWith("NUE 2 found", StringComparison.Ordinal)), $"NUE 2 patched when it loads: {string.Join(" | ", logged)} {string.Join(" | ", errors)}");
+        var paint = AccessTools.Method(nue.GetType("Nue.Unified.NativeInventory"), "PaintCells");
+        Check(Harmony.GetPatchInfo(paint) is { } p && p.Prefixes.Count == 1 && p.Transpilers.Count == 1, "NUE's PaintCells has our prefix and transpiler");
+        var icon = AccessTools.Method(AccessTools.TypeByName("Meitou.Game.Ui.Hud.MeitouInventoryWindows"), "DrawItemIcon");
+        Check(Harmony.GetPatchInfo(icon) is { } q && q.Prefixes.Count == 1, "DrawItemIcon has our prefix");
+        var instructions = PatchProcessor.GetCurrentInstructions(paint);
+        Check(instructions.Count(i => i.operand is System.Reflection.MethodInfo m && m.Name == "IconOrOurs") == 1, "NUE's \"-icon\" test now accepts our marks");
+        // NUE moves and halves the cell; our mark follows it, the game's controls are left alone.
+        UiControl C(string name, UiRect r, UiRect? clip = null) => new(name, "ImageBox", r, "", "", "", true, new Dictionary<string, string>(), default) { Clip = clip };
+        string cell = "inventory-item-7-2", ours = ItemCellHook.NamePrefix + cell + ":";
+        var moved = NueHook.Follow([C(cell + "-background", new(500, 300, 20, 20), new(400, 200, 300, 300)), C(ours + NueHook.AnchorName, new(100, 100, 40, 40)),
+            C(ours + "grade-outline", new(110, 120, 20, 10)), C(cell + "-icon", new(500, 300, 20, 20))]);
+        Check(moved[2].Bounds == new UiRect(505, 310, 10, 5) && moved[2].Clip == new UiRect(400, 200, 300, 300), $"a mark follows its cell: {moved[2].Bounds}");
+        Check(moved[0].Bounds == new UiRect(500, 300, 20, 20) && moved[3].Bounds == new UiRect(500, 300, 20, 20), "the game's controls are unchanged");
+        IReadOnlyList<UiControl> still = [C(cell + "-background", new(100, 100, 40, 40)), C(ours + NueHook.AnchorName, new(100, 100, 40, 40)), C(ours + "x", new(1, 2, 3, 4))];
+        Check(ReferenceEquals(NueHook.Follow(still), still), "nothing moved: the same list");
     }
 
     // ------------------------------------------------------------------ set-up

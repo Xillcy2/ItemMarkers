@@ -83,7 +83,23 @@ static class ThemeHook
     static void DrawIcon(object canvas, object? textures, UiControl c)
     {
         if (!Ours(c)) { gameDrawIcon!(canvas, textures, c); return; }
-        if (off || player is not { } ui) return;
+        PaintOurs(canvas, textures, c);
+    }
+
+    /// <summary>True once <see cref="Install"/> has built the painters (NUE's hook paints through them too).</summary>
+    internal static bool Ready => paintImage is not null && !off;
+
+    /// <summary>Called by <see cref="NueHook"/> before NUE paints a window's cells: the player and scale those cells are drawn at.</summary>
+    internal static void SetFrame(object player, float s)
+    {
+        ThemeHook.player = player;
+        scale = s;
+    }
+
+    /// <summary>Draws one of our controls with the theme's own painters: images, plain fills and text, as the classic theme does.</summary>
+    internal static void PaintOurs(object canvas, object? textures, UiControl c)
+    {
+        if (off || player is not { } ui || paintImage is null || NueHook.IsAnchor(c)) return;
         try
         {
             switch (c.Type)
